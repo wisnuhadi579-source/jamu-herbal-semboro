@@ -33,15 +33,76 @@ const formatIndonesianDate = (d: Date = new Date()) => {
   }
 };
 
-const getTodayIsoDate = () => {
-  const d = new Date();
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-};
+export function getJakartaDateParts(d: Date = new Date()): {
+  year: number;
+  month: number;
+  day: number;
+  isoDate: string;
+  monthIso: string;
+  monthNameLong: string;
+  monthNameShort: string;
+  lastDayNum: number;
+  monthRangeLabelShort: string;
+} {
+  const formatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  });
+  const formatted = formatter.format(d);
+  const [yearStr, monthStr, dayStr] = formatted.split("-");
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  const day = Number(dayStr);
+
+  const isoDate = `${yearStr}-${monthStr}-${dayStr}`;
+  const monthIso = `${yearStr}-${monthStr}`;
+
+  const shortMap = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+  const longMap = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+
+  const monthNameShort = shortMap[month - 1] || "";
+  const monthNameLong = longMap[month - 1] || "";
+
+  const lastDayNum = new Date(year, month, 0).getDate();
+  const monthRangeLabelShort = `1 ${monthNameShort} ${year} - ${lastDayNum} ${monthNameShort} ${year}`;
+
+  return {
+    year,
+    month,
+    day,
+    isoDate,
+    monthIso,
+    monthNameLong,
+    monthNameShort,
+    lastDayNum,
+    monthRangeLabelShort
+  };
+}
+
+export function getJakartaTodayIso(d: Date = new Date()): string {
+  return getJakartaDateParts(d).isoDate;
+}
+
+export function getJakartaYesterdayIso(d: Date = new Date()): string {
+  const { year, month, day } = getJakartaDateParts(d);
+  const yDate = new Date(Date.UTC(year, month - 1, day - 1));
+  const yYear = yDate.getUTCFullYear();
+  const yMonth = String(yDate.getUTCMonth() + 1).padStart(2, "0");
+  const yDay = String(yDate.getUTCDate()).padStart(2, "0");
+  return `${yYear}-${yMonth}-${yDay}`;
+}
+
+const getTodayIsoDate = () => getJakartaTodayIso();
 
 function getSaleDate(s: Sale): string {
+  if ((s as any).tanggal && /^\d{4}-\d{2}-\d{2}/.test((s as any).tanggal)) {
+    return (s as any).tanggal.slice(0, 10);
+  }
+  if ((s as any).date && /^\d{4}-\d{2}-\d{2}/.test((s as any).date)) {
+    return (s as any).date.slice(0, 10);
+  }
   const match = (s.invoice_no || "").match(/TRX-(\d{4})(\d{2})(\d{2})/);
   if (match) {
     return `${match[1]}-${match[2]}-${match[3]}`;
@@ -154,10 +215,15 @@ export default function App() {
   const [currentDate, setCurrentDate] = useState<Date>(() => new Date());
 
   useEffect(() => {
+    const handleFocus = () => setCurrentDate(new Date());
+    window.addEventListener("focus", handleFocus);
     const timer = setInterval(() => {
       setCurrentDate(new Date());
     }, 30000);
-    return () => clearInterval(timer);
+    return () => {
+      window.removeEventListener("focus", handleFocus);
+      clearInterval(timer);
+    };
   }, []);
 
   const formattedHeaderDate = useMemo(() => {
@@ -194,61 +260,23 @@ export default function App() {
   }, [refresh]);
 
   // Calculations
+  const { monthIso, isoDate: todayIso } = useMemo(() => getJakartaDateParts(currentDate), [currentDate]);
+
   const totalMonthRevenue = useMemo(() => {
-    // Current active dataset covers October 2026; if live date is used, fallback to full month or October sum
-    const octSales = sales.filter(s => {
-      const d = new Date(s.created_at);
-      return d.getFullYear() === 2026 && d.getMonth() === 9; // Oct is 9 (0-indexed)
+    const monthSales = sales.filter(s => {
+      if (s.status === "Dibatalkan" || s.status === "Batal") return false;
+      return getSaleDate(s).startsWith(monthIso);
     });
-    const sum = octSales.reduce((a, s) => a + Number(s.total), 0);
-    return sum > 0 ? sum : 4687000;
-  }, [sales]);
+    return monthSales.reduce((acc, s) => acc + Number(s.total || 0), 0);
+  }, [sales, monthIso]);
 
   const yesterdayRevenue = useMemo(() => {
-    // 1. Calculate yesterday in local time
-    const yDate = new Date(currentDate);
-    yDate.setDate(yDate.getDate() - 1);
-    const yYear = yDate.getFullYear();
-    const yMonth = String(yDate.getMonth() + 1).padStart(2, "0");
-    const yDay = String(yDate.getDate()).padStart(2, "0");
-    const yesterdayIso = `${yYear}-${yMonth}-${yDay}`;
-
-    // Filter sales from yesterday that are not cancelled
+    const yesterdayIso = getJakartaYesterdayIso(currentDate);
     const yesterdaySales = sales.filter(s => {
-      if (s.status === "Dibatalkan") return false;
+      if (s.status === "Dibatalkan" || s.status === "Batal") return false;
       return getSaleDate(s) === yesterdayIso;
     });
-
-    const sum = yesterdaySales.reduce((acc, s) => acc + Number(s.total || 0), 0);
-    if (sum > 0) return sum;
-
-    // 2. Also check Asia/Jakarta (WIB) in case browser and server timezone boundaries differ
-    try {
-      const wibFormatter = new Intl.DateTimeFormat("en-CA", {
-        timeZone: "Asia/Jakarta",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit"
-      });
-      const wibTodayStr = wibFormatter.format(currentDate);
-      const [wY, wM, wD] = wibTodayStr.split("-").map(Number);
-      const wDate = new Date(Date.UTC(wY, wM - 1, wD));
-      wDate.setUTCDate(wDate.getUTCDate() - 1);
-      const wibYesterdayIso = wDate.toISOString().slice(0, 10);
-
-      if (wibYesterdayIso !== yesterdayIso) {
-        const wibSales = sales.filter(s => {
-          if (s.status === "Dibatalkan") return false;
-          return getSaleDate(s) === wibYesterdayIso;
-        });
-        const wibSum = wibSales.reduce((acc, s) => acc + Number(s.total || 0), 0);
-        if (wibSum > 0) return wibSum;
-      }
-    } catch {
-      // ignore
-    }
-
-    return sum;
+    return yesterdaySales.reduce((acc, s) => acc + Number(s.total || 0), 0);
   }, [sales, currentDate]);
 
   const lowStock = products.filter(p => p.stock <= p.min_stock);
@@ -257,14 +285,32 @@ export default function App() {
       `${p.name} ${p.sku ?? ""} ${p.category ?? ""}`.toLowerCase().includes(search.toLowerCase())
     )
   );
-  const filteredSales = sales.filter(s => {
-    const matchSearch = `${s.invoice_no} ${s.customer_name ?? ""} ${s.notes ?? ""}`.toLowerCase().includes(search.toLowerCase());
-    if (!matchSearch) return false;
-    if (historyDateFilter) {
-      return getSaleDate(s) === historyDateFilter;
-    }
-    return true;
-  });
+  const sortedSales = useMemo(() => {
+    return [...sales].sort((a, b) => {
+      const da = getSaleDate(a);
+      const db = getSaleDate(b);
+      const dateDiff = db.localeCompare(da);
+      if (dateDiff !== 0) return dateDiff;
+      const ca = a.created_at || "";
+      const cb = b.created_at || "";
+      if (ca && cb) {
+        const cDiff = cb.localeCompare(ca);
+        if (cDiff !== 0) return cDiff;
+      }
+      return (b.urutan || 0) - (a.urutan || 0);
+    });
+  }, [sales]);
+
+  const filteredSales = useMemo(() => {
+    return sortedSales.filter(s => {
+      const matchSearch = `${s.invoice_no} ${s.customer_name ?? ""} ${s.notes ?? ""}`.toLowerCase().includes(search.toLowerCase());
+      if (!matchSearch) return false;
+      if (historyDateFilter) {
+        return getSaleDate(s) === historyDateFilter;
+      }
+      return true;
+    });
+  }, [sortedSales, search, historyDateFilter]);
   const cartTotal = cart.reduce((sum, item) => sum + item.qty * item.unit_price, 0);
 
   const openNewProduct = () => {
@@ -808,6 +854,7 @@ export default function App() {
               sales={sales}
               totalMonthRevenue={totalMonthRevenue}
               yesterdayRevenue={yesterdayRevenue}
+              currentDate={currentDate}
               onNavigate={setView}
               onOpenCatatPenjualan={handleToggleAddSale}
               onQuickEditStock={p => {
@@ -1539,6 +1586,7 @@ function DashboardView({
   sales,
   totalMonthRevenue,
   yesterdayRevenue,
+  currentDate,
   onNavigate,
   onOpenCatatPenjualan,
   onQuickEditStock,
@@ -1549,6 +1597,7 @@ function DashboardView({
   sales: Sale[];
   totalMonthRevenue: number;
   yesterdayRevenue: number;
+  currentDate: Date;
   onNavigate: (v: ViewName) => void;
   onOpenCatatPenjualan?: () => void;
   onQuickEditStock: (p: Product) => void;
@@ -1556,31 +1605,37 @@ function DashboardView({
   onViewSaleDetail: (s: Sale) => void;
 }) {
   const [hoveredBarIndex, setHoveredBarIndex] = useState<number | null>(null);
+  const { monthRangeLabelShort, isoDate: todayIso } = useMemo(() => getJakartaDateParts(currentDate), [currentDate]);
 
-  // 7-day data (matching exactly screenshot 22/10 - 28/10, incorporating dynamic sales)
+  // 7-day trailing data dynamically calculated relative to Asia/Jakarta currentDate
   const chartDays = useMemo(() => {
-    const baseDays = [
-      { key: "2026-10-22", label: "22/10", date: "22 Okt 2026", defaultAmt: 0 },
-      { key: "2026-10-23", label: "23/10", date: "23 Okt 2026", defaultAmt: 355000 },
-      { key: "2026-10-24", label: "24/10", date: "24 Okt 2026", defaultAmt: 390000 },
-      { key: "2026-10-25", label: "25/10", date: "25 Okt 2026", defaultAmt: 0 },
-      { key: "2026-10-26", label: "26/10", date: "26 Okt 2026", defaultAmt: 410000 },
-      { key: "2026-10-27", label: "27/10", date: "27 Okt 2026", defaultAmt: 0 },
-      { key: "2026-10-28", label: "28/10", date: "28 Okt 2026", defaultAmt: 0 }
-    ];
+    const { year, month, day } = getJakartaDateParts(currentDate);
+    const monthShorts = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+    const days = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(Date.UTC(year, month - 1, day - i));
+      const yStr = d.getUTCFullYear();
+      const mNum = d.getUTCMonth() + 1;
+      const mStr = String(mNum).padStart(2, "0");
+      const dNum = d.getUTCDate();
+      const dStr = String(dNum).padStart(2, "0");
+      const key = `${yStr}-${mStr}-${dStr}`;
+      const label = `${dStr}/${mStr}`;
+      const dateText = `${dNum} ${monthShorts[mNum - 1]} ${yStr}`;
 
-    return baseDays.map(d => {
-      const daySales = sales.filter(s => getSaleDate(s) === d.key && s.status !== "Dibatalkan");
+      const daySales = sales.filter(s => getSaleDate(s) === key && s.status !== "Dibatalkan" && s.status !== "Batal");
       const actualAmt = daySales.reduce((sum, s) => sum + Number(s.total || 0), 0);
-      return {
-        label: d.label,
-        date: d.date,
-        amount: actualAmt > 0 ? actualAmt : d.defaultAmt
-      };
-    });
-  }, [sales]);
+      days.push({
+        key,
+        label,
+        date: dateText,
+        amount: actualAmt
+      });
+    }
+    return days;
+  }, [sales, currentDate]);
 
-  const total7Days = chartDays.reduce((sum, d) => sum + d.amount, 0); // 1.155.000
+  const total7Days = chartDays.reduce((sum, d) => sum + d.amount, 0);
   const maxBarAmount = Math.max(...chartDays.map(d => d.amount), 500000);
 
   // Latest 5 transactions matching the screenshot
@@ -1623,7 +1678,7 @@ function DashboardView({
             <ArrowUpRight size={14} className="metric-box-arrow" />
           </div>
           <div className="metric-box-value">{money(totalMonthRevenue)}</div>
-          <div className="metric-box-sub">1 Okt 2026 - 31 Okt 2026</div>
+          <div className="metric-box-sub">{monthRangeLabelShort}</div>
         </div>
 
         <div className="metric-box" onClick={() => onNavigate("history")}>
@@ -1671,7 +1726,7 @@ function DashboardView({
                 </div>
                 <div className="stock-card-foot">
                   <span className="stock-card-date">
-                    {p.last_updated || "26 Okt 2026"}
+                    {p.last_updated || todayIso}
                   </span>
                   <button
                     className="stock-card-edit-btn"
@@ -2193,11 +2248,21 @@ function HistoryView({
           </thead>
           <tbody>
             {sales.map(s => {
-              const dateText = new Intl.DateTimeFormat("id-ID", {
-                day: "numeric",
-                month: "short",
-                year: "numeric"
-              }).format(new Date(s.created_at));
+              const saleDateStr = getSaleDate(s);
+              let dateText = saleDateStr;
+              try {
+                const parts = saleDateStr.split("-");
+                if (parts.length === 3) {
+                  const dt = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+                  dateText = new Intl.DateTimeFormat("id-ID", {
+                    day: "numeric",
+                    month: "short",
+                    year: "numeric"
+                  }).format(dt);
+                }
+              } catch {
+                dateText = saleDateStr;
+              }
 
               return (
                 <tr key={s.id}>

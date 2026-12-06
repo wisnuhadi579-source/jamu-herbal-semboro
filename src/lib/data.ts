@@ -117,27 +117,48 @@ function parseStateResponse(rawState: any, rev: number) {
 
   const sales: Sale[] = (state.transactions || state.sales || []).map((s: Record<string, unknown>) => {
     const invoiceNo = String(s.invoice_no || s.nomor || s.number || "");
-    let dateStr = String(s.created_at || s.tanggal || s.date || "");
+    let dateStr = String(s.tanggal || s.date || "");
     const match = invoiceNo.match(/TRX-(\d{4})(\d{2})(\d{2})/);
     if (match) {
-      const derived = `${match[1]}-${match[2]}-${match[3]}`;
-      if (!dateStr || !dateStr.startsWith(derived)) {
-        dateStr = `${derived}T12:00:00Z`;
-      }
-    } else if (!dateStr) {
-      dateStr = new Date().toISOString();
+      dateStr = `${match[1]}-${match[2]}-${match[3]}`;
+    } else if (dateStr.length > 10) {
+      dateStr = dateStr.slice(0, 10);
     }
+    const createdAt = String(s.created_at || (s.payload as any)?.created_at || "");
 
     return {
       id: String(s.id || ""),
+      urutan: Number(s.urutan || 0),
       invoice_no: invoiceNo,
       customer_name: String(s.customer_name || s.catatan || "Pendapatan jamu"),
       total: Number(s.total || 0),
       payment_method: String(s.payment_method || "Tunai"),
       notes: s.notes || s.catatan ? String(s.notes || s.catatan) : null,
       status: String(s.status === "valid" ? "Tercatat" : (s.status || "Tercatat")),
-      created_at: dateStr
+      created_at: createdAt || (dateStr ? `${dateStr}T12:00:00Z` : new Date().toISOString())
     };
+  });
+
+  sales.sort((a, b) => {
+    const getTrxDate = (x: any) => {
+      if (x.tanggal && /^\d{4}-\d{2}-\d{2}/.test(x.tanggal)) return x.tanggal.slice(0, 10);
+      if (x.date && /^\d{4}-\d{2}-\d{2}/.test(x.date)) return x.date.slice(0, 10);
+      const m = (x.invoice_no || "").match(/TRX-(\d{4})(\d{2})(\d{2})/);
+      if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+      return (x.created_at || "").slice(0, 10);
+    };
+
+    const da = getTrxDate(a);
+    const db = getTrxDate(b);
+    const dateDiff = db.localeCompare(da);
+    if (dateDiff !== 0) return dateDiff;
+    const ca = a.created_at || "";
+    const cb = b.created_at || "";
+    if (ca && cb) {
+      const cDiff = cb.localeCompare(ca);
+      if (cDiff !== 0) return cDiff;
+    }
+    return (b.urutan || 0) - (a.urutan || 0);
   });
 
   return { products, sales, revision: currentRevision, canEdit: canEditState, rawState: state };
@@ -147,26 +168,39 @@ function applyLocalAction(state: any, action: string, payload: any) {
   const next = JSON.parse(JSON.stringify(state || {}));
   if (action === "income") {
     const now = new Date();
-    const dateStr = payload.tanggal || payload.date || now.toISOString();
+    const dateStr = (payload.tanggal || payload.date || now.toISOString().slice(0, 10)).slice(0, 10);
     const randomPart = Math.random().toString(16).substring(2, 8).toUpperCase();
-    const datePart = dateStr.slice(0, 10).replace(/-/g, "");
+    const datePart = dateStr.replace(/-/g, "");
     const invoiceNo = payload.nomor || payload.invoice_no || `TRX-${datePart}-${randomPart}`;
     const newTrx = {
       id: payload.id || `trx-${Date.now()}-${randomPart}`,
-      urutan: ((next.transactions || next.sales)?.[0]?.urutan || 0) + 1,
       nomor: invoiceNo,
       invoice_no: invoiceNo,
       tanggal: dateStr,
       date: dateStr,
-      created_at: dateStr,
       total: Number(payload.total) || 0,
       status: "Tercatat",
       catatan: payload.catatan || payload.notes || payload.customer_name || "Pendapatan jamu",
       customer_name: payload.customer_name || payload.catatan || "Pendapatan jamu",
       payment_method: payload.payment_method || "Tunai",
-      items: payload.items || []
+      items: payload.items || [],
+      payload: {
+        items: payload.items || [],
+        payment_method: payload.payment_method || "Tunai",
+        customer_name: payload.customer_name || "Pendapatan jamu"
+      }
     };
-    next.transactions = [newTrx, ...(next.transactions || next.sales || [])];
+    const existingIdx = (next.transactions || next.sales || []).findIndex((t: any) => t.id === newTrx.id);
+    if (existingIdx >= 0) {
+      next.transactions[existingIdx] = {
+        ...next.transactions[existingIdx],
+        ...newTrx,
+        created_at: next.transactions[existingIdx].created_at,
+        urutan: next.transactions[existingIdx].urutan
+      };
+    } else {
+      next.transactions = [newTrx, ...(next.transactions || next.sales || [])];
+    }
     next.sales = next.transactions;
   } else if (action === "stocktake") {
     const date = payload.tanggal || payload.date || new Date().toISOString().slice(0, 10);
@@ -428,19 +462,16 @@ export async function createSale(input: {
     : (input.items || []).reduce((s, it) => s + it.qty * it.unit_price, 0);
 
   const now = new Date();
-  let dateStr = input.tanggal || input.date || now.toISOString();
-  if (dateStr.length === 10) {
-    const timePart = now.toTimeString().split(" ")[0];
-    dateStr = `${dateStr}T${timePart}Z`;
-  }
+  const dateStr = (input.tanggal || input.date || now.toISOString().slice(0, 10)).slice(0, 10);
   const randomPart = Math.random().toString(16).substring(2, 8).toUpperCase();
-  const datePart = dateStr.slice(0, 10).replace(/-/g, "");
+  const datePart = dateStr.replace(/-/g, "");
   const invoiceNo = `TRX-${datePart}-${randomPart}`;
 
   await sendStoreAction("income", {
     nomor: invoiceNo,
     invoice_no: invoiceNo,
     tanggal: dateStr,
+    date: dateStr,
     total,
     customer_name: input.customer_name || input.notes || "Pendapatan jamu",
     payment_method: input.payment_method || "Tunai",

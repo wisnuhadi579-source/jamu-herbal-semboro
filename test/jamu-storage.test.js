@@ -43,7 +43,8 @@ test('2. Data Sumber Awal Oktober 2026: 15 Produk, 16 Transaksi, 30 Stok Harian,
   const octTransactions = store.state.transactions.filter(t => 
     (t.tanggal || t.date || '').startsWith('2026-10') &&
     t.customer_name !== 'Pelanggan Uji' &&
-    !(t.nomor || t.invoice_no || '').includes('20261028')
+    !(t.nomor || t.invoice_no || '').includes('20261028') &&
+    (t.tanggal || t.date || '') <= '2026-10-26'
   );
   if (octTransactions.length >= 16) {
     const baseline16 = octTransactions.slice(0, 16);

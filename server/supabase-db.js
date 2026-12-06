@@ -110,21 +110,25 @@ async function handleDirectTableUpdate(url, headers, args) {
   // 3. Masukkan transaksi baru (jika ada) ke public.transaksi_penjualan
   const sales = nextState.sales || nextState.transactions || [];
   if (sales.length > 0) {
-    const latestTrx = sales[0];
-    if (latestTrx && latestTrx.id) {
+    for (const trx of sales) {
+      if (!trx || !trx.id) continue;
+      const bodyObj = {
+        id: trx.id,
+        nomor: trx.number || trx.nomor || trx.invoice_no || `TRX-${Date.now()}`,
+        tanggal: (trx.date || trx.tanggal || new Date().toISOString()).slice(0, 10),
+        status: trx.status === 'Tercatat' ? 'valid' : (trx.status || 'valid'),
+        total: Number(trx.total) || 0,
+        catatan: trx.note || trx.catatan || '',
+        payload: trx.payload || trx
+      };
+      if (trx.urutan && Number(trx.urutan) > 0) {
+        bodyObj.urutan = Number(trx.urutan);
+      }
+
       await fetch(`${url}/rest/v1/transaksi_penjualan`, {
         method: 'POST',
         headers: { ...headers, 'Prefer': 'resolution=merge-duplicates' },
-        body: JSON.stringify({
-          id: latestTrx.id,
-          urutan: Number(latestTrx.urutan) || 1,
-          nomor: latestTrx.number || latestTrx.nomor || latestTrx.invoice_no || `TRX-${Date.now()}`,
-          tanggal: latestTrx.date || latestTrx.tanggal || new Date().toISOString().slice(0, 10),
-          status: 'valid',
-          total: Number(latestTrx.total) || 0,
-          catatan: latestTrx.note || latestTrx.catatan || '',
-          payload: latestTrx.payload || latestTrx
-        })
+        body: JSON.stringify(bodyObj)
       });
     }
   }

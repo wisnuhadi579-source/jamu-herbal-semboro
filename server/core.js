@@ -158,19 +158,17 @@ export function applyAction(state, action, payload) {
   switch (action) {
     case 'income': {
       const now = new Date();
-      const dateStr = payload.tanggal || payload.date || now.toISOString();
+      const dateStr = (payload.tanggal || payload.date || now.toISOString().slice(0, 10)).slice(0, 10);
       const randomPart = Math.random().toString(16).substring(2, 8).toUpperCase();
-      const datePart = dateStr.slice(0, 10).replace(/-/g, '');
+      const datePart = dateStr.replace(/-/g, '');
       const invoiceNo = payload.nomor || payload.invoice_no || `TRX-${datePart}-${randomPart}`;
       
       const newTrx = {
         id: payload.id || `trx-${Date.now()}-${randomPart}`,
-        urutan: (next.transactions?.[0]?.urutan || 0) + 1,
         nomor: invoiceNo,
         invoice_no: invoiceNo,
         tanggal: dateStr,
         date: dateStr,
-        created_at: dateStr,
         total: Number(payload.total) || 0,
         status: 'Tercatat',
         catatan: payload.catatan || payload.notes || payload.customer_name || 'Pendapatan jamu',
@@ -184,9 +182,18 @@ export function applyAction(state, action, payload) {
         }
       };
 
-      next.transactions = [newTrx, ...(next.transactions || [])];
+      const existingIndex = (next.transactions || []).findIndex(t => t.id === newTrx.id);
+      if (existingIndex >= 0) {
+        next.transactions[existingIndex] = {
+          ...next.transactions[existingIndex],
+          ...newTrx,
+          created_at: next.transactions[existingIndex].created_at,
+          urutan: next.transactions[existingIndex].urutan
+        };
+      } else {
+        next.transactions = [newTrx, ...(next.transactions || [])];
+      }
       next.sales = next.transactions;
-      // CATATAN ATURAN: Stok harian tidak otomatis dikurangi oleh catatan pendapatan; ikuti aturan asli.
       break;
     }
 

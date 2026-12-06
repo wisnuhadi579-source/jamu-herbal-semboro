@@ -70,25 +70,25 @@ function normalizeState(state) {
   });
 
   const normalizedSales = sales.map(s => {
-    let dateStr = s.created || s.created_at || s.date || s.tanggal || '';
+    let dateStr = s.tanggal || s.date || '';
     const num = s.number || s.nomor || s.invoice_no || '';
     const match = num.match(/TRX-(\d{4})(\d{2})(\d{2})/);
     if (match) {
-      const derived = `${match[1]}-${match[2]}-${match[3]}`;
-      if (!dateStr || !dateStr.startsWith(derived)) {
-        dateStr = `${derived}T12:00:00Z`;
-      }
+      dateStr = `${match[1]}-${match[2]}-${match[3]}`;
+    } else if (dateStr.length > 10) {
+      dateStr = dateStr.slice(0, 10);
     }
+    const createdAtStr = s.created_at || (s.payload && s.payload.created_at) || undefined;
     return {
       id: s.id,
-      urutan: s.urutan || 0,
+      urutan: s.urutan ? Number(s.urutan) : 0,
       invoice_no: s.number || s.invoice_no || s.nomor || 'TRX',
       nomor: s.nomor || s.number || s.invoice_no || 'TRX',
       number: s.number || s.nomor || s.invoice_no || 'TRX',
       total: Number(s.total) || 0,
       date: dateStr,
       tanggal: dateStr,
-      created_at: dateStr,
+      created_at: createdAtStr,
       status: s.status === 'valid' ? 'Tercatat' : s.status,
       notes: s.note || s.notes || s.catatan || '',
       catatan: s.catatan || s.note || s.notes || '',
@@ -97,6 +97,19 @@ function normalizeState(state) {
       items: s.items || [],
       payload: s.payload || {}
     };
+  });
+
+  normalizedSales.sort((a, b) => {
+    const da = a.tanggal || a.date || '';
+    const db = b.tanggal || b.date || '';
+    const dateDiff = db.localeCompare(da);
+    if (dateDiff !== 0) return dateDiff;
+    const ca = a.created_at || '';
+    const cb = b.created_at || '';
+    if (ca && cb) {
+      return cb.localeCompare(ca);
+    }
+    return (b.urutan || 0) - (a.urutan || 0);
   });
 
   const normalizedStocks = stockEntries.map(s => ({
@@ -252,22 +265,33 @@ export async function updateStore({ revision, action, payload, state: directStat
     };
   });
 
-  const formattedSales = (nextState.sales || nextState.transactions || []).map(s => ({
-    id: s.id,
-    urutan: s.urutan || 0,
-    number: s.number || s.nomor || s.invoice_no,
-    nomor: s.nomor || s.number || s.invoice_no,
-    date: s.date || s.tanggal,
-    tanggal: s.tanggal || s.date,
-    mode: 'income',
-    total: Number(s.total) || 0,
-    status: s.status === 'Tercatat' ? 'valid' : s.status,
-    note: s.notes || s.catatan || '',
-    catatan: s.catatan || s.notes || '',
-    items: s.items || [],
-    created: s.created_at || s.created || new Date().toISOString(),
-    payload: s.payload || {}
-  }));
+  const formattedSales = (nextState.sales || nextState.transactions || []).map(s => {
+    let dateStr = s.tanggal || s.date || '';
+    if (dateStr.length > 10) {
+      dateStr = dateStr.slice(0, 10);
+    }
+    const item = {
+      id: s.id,
+      number: s.number || s.nomor || s.invoice_no,
+      nomor: s.nomor || s.number || s.invoice_no,
+      date: dateStr,
+      tanggal: dateStr,
+      mode: 'income',
+      total: Number(s.total) || 0,
+      status: s.status === 'Tercatat' ? 'valid' : s.status,
+      note: s.notes || s.catatan || '',
+      catatan: s.catatan || s.notes || '',
+      items: s.items || [],
+      payload: s.payload || {}
+    };
+    if (s.urutan && Number(s.urutan) > 0) {
+      item.urutan = Number(s.urutan);
+    }
+    if (s.created_at) {
+      item.created_at = s.created_at;
+    }
+    return item;
+  });
 
   const payloadToStore = {
     schema: 1,

@@ -28,16 +28,22 @@ create table if not exists public.produk (
 );
 
 -- 2. Tabel Transaksi Penjualan
+create sequence if not exists public.transaksi_penjualan_urutan_seq;
+
 create table if not exists public.transaksi_penjualan (
   id text primary key,
-  urutan integer not null default 0,
+  urutan integer not null default nextval('public.transaksi_penjualan_urutan_seq'),
   payload jsonb not null default '{}'::jsonb,
   nomor text unique not null,
   tanggal text not null,
   status text not null default 'Tercatat',
   total numeric(14,2) not null default 0 check (total >= 0),
-  catatan text
+  catatan text,
+  created_at timestamptz not null default now()
 );
+
+alter table public.transaksi_penjualan add column if not exists created_at timestamptz not null default now();
+alter table public.transaksi_penjualan alter column urutan set default nextval('public.transaksi_penjualan_urutan_seq');
 
 -- 3. Tabel Stok Harian
 create table if not exists public.stok_harian (
@@ -160,7 +166,7 @@ begin
         'nomor', t.nomor,
         'date', t.tanggal,
         'tanggal', t.tanggal,
-        'created_at', coalesce(t.payload->>'created_at', t.tanggal),
+        'created_at', coalesce(t.created_at, (t.payload->>'created_at')::timestamptz, (t.tanggal || 'T12:00:00Z')::timestamptz, now()),
         'status', t.status,
         'total', t.total,
         'notes', t.catatan,
@@ -169,7 +175,7 @@ begin
         'payment_method', coalesce(t.payload->>'payment_method', 'Tunai'),
         'items', coalesce(t.payload->'items', '[]'::jsonb),
         'payload', t.payload
-      ) order by t.urutan desc, t.tanggal desc
+      ) order by t.tanggal desc, t.created_at desc
     ), '[]'::jsonb) into v_sales from public.transaksi_penjualan t;
 
     select coalesce(jsonb_agg(
@@ -265,25 +271,44 @@ begin
     -- Sinkronisasi transaksi penjualan
     if v_state ? 'transactions' or v_state ? 'sales' then
       for v_item in select value from jsonb_array_elements(coalesce(v_state->'transactions', v_state->'sales')) loop
-        insert into public.transaksi_penjualan (id, urutan, nomor, tanggal, status, total, catatan, payload)
-        values (
-          coalesce(v_item->>'id', gen_random_uuid()::text),
-          coalesce((v_item->>'urutan')::integer, 0),
-          coalesce(v_item->>'nomor', v_item->>'invoice_no', 'TRX-' || to_char(now(), 'YYYYMMDD-HH24MISS')),
-          coalesce(v_item->>'tanggal', v_item->>'date', v_item->>'created_at', now()::text),
-          coalesce(v_item->>'status', 'Tercatat'),
-          coalesce((v_item->>'total')::numeric, 0),
-          nullif(trim(coalesce(v_item->>'catatan', v_item->>'notes', v_item->>'customer_name', '')), ''),
-          coalesce(v_item->'payload', v_item)
-        )
-        on conflict (id) do update set
-          urutan = excluded.urutan,
-          nomor = excluded.nomor,
-          tanggal = excluded.tanggal,
-          status = excluded.status,
-          total = excluded.total,
-          catatan = excluded.catatan,
-          payload = excluded.payload;
+        if (v_item->>'urutan')::integer > 0 then
+          insert into public.transaksi_penjualan (id, urutan, nomor, tanggal, status, total, catatan, payload)
+          values (
+            coalesce(v_item->>'id', gen_random_uuid()::text),
+            (v_item->>'urutan')::integer,
+            coalesce(v_item->>'nomor', v_item->>'invoice_no', 'TRX-' || to_char(now(), 'YYYYMMDD-HH24MISS')),
+            coalesce(v_item->>'tanggal', v_item->>'date', now()::text),
+            coalesce(v_item->>'status', 'Tercatat'),
+            coalesce((v_item->>'total')::numeric, 0),
+            nullif(trim(coalesce(v_item->>'catatan', v_item->>'notes', v_item->>'customer_name', '')), ''),
+            coalesce(v_item->'payload', v_item)
+          )
+          on conflict (id) do update set
+            nomor = excluded.nomor,
+            tanggal = excluded.tanggal,
+            status = excluded.status,
+            total = excluded.total,
+            catatan = excluded.catatan,
+            payload = excluded.payload;
+        else
+          insert into public.transaksi_penjualan (id, nomor, tanggal, status, total, catatan, payload)
+          values (
+            coalesce(v_item->>'id', gen_random_uuid()::text),
+            coalesce(v_item->>'nomor', v_item->>'invoice_no', 'TRX-' || to_char(now(), 'YYYYMMDD-HH24MISS')),
+            coalesce(v_item->>'tanggal', v_item->>'date', now()::text),
+            coalesce(v_item->>'status', 'Tercatat'),
+            coalesce((v_item->>'total')::numeric, 0),
+            nullif(trim(coalesce(v_item->>'catatan', v_item->>'notes', v_item->>'customer_name', '')), ''),
+            coalesce(v_item->'payload', v_item)
+          )
+          on conflict (id) do update set
+            nomor = excluded.nomor,
+            tanggal = excluded.tanggal,
+            status = excluded.status,
+            total = excluded.total,
+            catatan = excluded.catatan,
+            payload = excluded.payload;
+        end if;
       end loop;
     end if;
 
@@ -348,18 +373,32 @@ begin
     -- Populasi transaksi awal
     if v_state ? 'transactions' or v_state ? 'sales' then
       for v_item in select value from jsonb_array_elements(coalesce(v_state->'transactions', v_state->'sales')) loop
-        insert into public.transaksi_penjualan (id, urutan, nomor, tanggal, status, total, catatan, payload)
-        values (
-          coalesce(v_item->>'id', gen_random_uuid()::text),
-          coalesce((v_item->>'urutan')::integer, 0),
-          coalesce(v_item->>'nomor', v_item->>'invoice_no', 'TRX-' || to_char(now(), 'YYYYMMDD-HH24MISS')),
-          coalesce(v_item->>'tanggal', v_item->>'date', v_item->>'created_at', now()::text),
-          coalesce(v_item->>'status', 'Tercatat'),
-          coalesce((v_item->>'total')::numeric, 0),
-          nullif(trim(coalesce(v_item->>'catatan', v_item->>'notes', v_item->>'customer_name', '')), ''),
-          coalesce(v_item->'payload', v_item)
-        )
-        on conflict (id) do nothing;
+        if (v_item->>'urutan')::integer > 0 then
+          insert into public.transaksi_penjualan (id, urutan, nomor, tanggal, status, total, catatan, payload)
+          values (
+            coalesce(v_item->>'id', gen_random_uuid()::text),
+            (v_item->>'urutan')::integer,
+            coalesce(v_item->>'nomor', v_item->>'invoice_no', 'TRX-' || to_char(now(), 'YYYYMMDD-HH24MISS')),
+            coalesce(v_item->>'tanggal', v_item->>'date', now()::text),
+            coalesce(v_item->>'status', 'Tercatat'),
+            coalesce((v_item->>'total')::numeric, 0),
+            nullif(trim(coalesce(v_item->>'catatan', v_item->>'notes', v_item->>'customer_name', '')), ''),
+            coalesce(v_item->'payload', v_item)
+          )
+          on conflict (id) do nothing;
+        else
+          insert into public.transaksi_penjualan (id, nomor, tanggal, status, total, catatan, payload)
+          values (
+            coalesce(v_item->>'id', gen_random_uuid()::text),
+            coalesce(v_item->>'nomor', v_item->>'invoice_no', 'TRX-' || to_char(now(), 'YYYYMMDD-HH24MISS')),
+            coalesce(v_item->>'tanggal', v_item->>'date', now()::text),
+            coalesce(v_item->>'status', 'Tercatat'),
+            coalesce((v_item->>'total')::numeric, 0),
+            nullif(trim(coalesce(v_item->>'catatan', v_item->>'notes', v_item->>'customer_name', '')), ''),
+            coalesce(v_item->'payload', v_item)
+          )
+          on conflict (id) do nothing;
+        end if;
       end loop;
     end if;
 

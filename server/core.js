@@ -2,6 +2,19 @@
 // server/core.js - Jamu Herbal State & Business Logic
 // ============================================================================
 
+export function getJakartaTodayIso(d = new Date()) {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Jakarta',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(d);
+  } catch {
+    return new Date(d.getTime() + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  }
+}
+
 export const DEFAULT_PRODUCTS = [
   { id: 'prod-1', urutan: 1, kode: 'H', code: 'H', sku: 'H', nama: 'Habba', name: 'Habba', satuan: 'BOTOL', unit: 'BOTOL', harga: 8000, price: 8000, sell_price: 8000, buy_price: 5000, stock: 10, min_stock: 3, aktif: true, active: true },
   { id: 'prod-2', urutan: 2, kode: 'KS', code: 'KS', sku: 'KS', nama: 'Kunyit Sirih', name: 'Kunyit Sirih', satuan: 'BOTOL', unit: 'BOTOL', harga: 8000, price: 8000, sell_price: 8000, buy_price: 5000, stock: 12, min_stock: 3, aktif: true, active: true },
@@ -21,22 +34,22 @@ export const DEFAULT_PRODUCTS = [
 ];
 
 export const DEFAULT_TRANSACTIONS = [
-  { id: 'trx-1', urutan: 16, nomor: 'TRX-20261026-660EFE', invoice_no: 'TRX-20261026-660EFE', tanggal: '2026-10-26T17:30:00Z', total: 410000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'Tunai' },
-  { id: 'trx-2', urutan: 15, nomor: 'TRX-20261024-163D53', invoice_no: 'TRX-20261024-163D53', tanggal: '2026-10-24T18:15:00Z', total: 390000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'QRIS' },
-  { id: 'trx-3', urutan: 14, nomor: 'TRX-20261023-7C1437', invoice_no: 'TRX-20261023-7C1437', tanggal: '2026-10-23T16:45:00Z', total: 355000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'Tunai' },
-  { id: 'trx-4', urutan: 13, nomor: 'TRX-20261022-D5148D', invoice_no: 'TRX-20261022-D5148D', tanggal: '2026-10-22T19:00:00Z', total: 455000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'Tunai' },
-  { id: 'trx-5', urutan: 12, nomor: 'TRX-20261021-9C1212', invoice_no: 'TRX-20261021-9C1212', tanggal: '2026-10-21T18:30:00Z', total: 890000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'QRIS' },
-  { id: 'trx-6', urutan: 11, nomor: 'TRX-20261019-331A12', invoice_no: 'TRX-20261019-331A12', tanggal: '2026-10-19T17:00:00Z', total: 245000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'Tunai' },
-  { id: 'trx-7', urutan: 10, nomor: 'TRX-20261018-8A3319', invoice_no: 'TRX-20261018-8A3319', tanggal: '2026-10-18T17:00:00Z', total: 320000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'Tunai' },
-  { id: 'trx-8', urutan: 9,  nomor: 'TRX-20261017-909BF1', invoice_no: 'TRX-20261017-909BF1', tanggal: '2026-10-17T18:00:00Z', total: 185000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'QRIS' },
-  { id: 'trx-9', urutan: 8,  nomor: 'TRX-20261015-4B8210', invoice_no: 'TRX-20261015-4B8210', tanggal: '2026-10-15T15:20:00Z', total: 275000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'Transfer' },
-  { id: 'trx-10', urutan: 7, nomor: 'TRX-20261014-77A124', invoice_no: 'TRX-20261014-77A124', tanggal: '2026-10-14T17:15:00Z', total: 165000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'Tunai' },
-  { id: 'trx-11', urutan: 6, nomor: 'TRX-20261012-302CD9', invoice_no: 'TRX-20261012-302CD9', tanggal: '2026-10-12T16:40:00Z', total: 210000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'Tunai' },
-  { id: 'trx-12', urutan: 5, nomor: 'TRX-20261010-2C9914', invoice_no: 'TRX-20261010-2C9914', tanggal: '2026-10-10T16:00:00Z', total: 220000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'Tunai' },
-  { id: 'trx-13', urutan: 4, nomor: 'TRX-20261008-118FA0', invoice_no: 'TRX-20261008-118FA0', tanggal: '2026-10-08T17:30:00Z', total: 175000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'Tunai' },
-  { id: 'trx-14', urutan: 3, nomor: 'TRX-20261006-554EA1', invoice_no: 'TRX-20261006-554EA1', tanggal: '2026-10-06T18:10:00Z', total: 135000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'QRIS' },
-  { id: 'trx-15', urutan: 2, nomor: 'TRX-20261004-902BC8', invoice_no: 'TRX-20261004-902BC8', tanggal: '2026-10-04T17:20:00Z', total: 142000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'Tunai' },
-  { id: 'trx-16', urutan: 1, nomor: 'TRX-20261002-4410E7', invoice_no: 'TRX-20261002-4410E7', tanggal: '2026-10-02T16:00:00Z', total: 115000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'Tunai' }
+  { id: 'trx-1', urutan: 16, nomor: 'TRX-20261026-660EFE', invoice_no: 'TRX-20261026-660EFE', tanggal: '2026-10-26', created_at: '2026-10-26T17:30:00Z', total: 410000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'Tunai' },
+  { id: 'trx-2', urutan: 15, nomor: 'TRX-20261024-163D53', invoice_no: 'TRX-20261024-163D53', tanggal: '2026-10-24', created_at: '2026-10-24T18:15:00Z', total: 390000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'QRIS' },
+  { id: 'trx-3', urutan: 14, nomor: 'TRX-20261023-7C1437', invoice_no: 'TRX-20261023-7C1437', tanggal: '2026-10-23', created_at: '2026-10-23T16:45:00Z', total: 355000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'Tunai' },
+  { id: 'trx-4', urutan: 13, nomor: 'TRX-20261022-D5148D', invoice_no: 'TRX-20261022-D5148D', tanggal: '2026-10-22', created_at: '2026-10-22T19:00:00Z', total: 455000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'Tunai' },
+  { id: 'trx-5', urutan: 12, nomor: 'TRX-20261021-9C1212', invoice_no: 'TRX-20261021-9C1212', tanggal: '2026-10-21', created_at: '2026-10-21T18:30:00Z', total: 890000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'QRIS' },
+  { id: 'trx-6', urutan: 11, nomor: 'TRX-20261019-331A12', invoice_no: 'TRX-20261019-331A12', tanggal: '2026-10-19', created_at: '2026-10-19T17:00:00Z', total: 245000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'Tunai' },
+  { id: 'trx-7', urutan: 10, nomor: 'TRX-20261018-8A3319', invoice_no: 'TRX-20261018-8A3319', tanggal: '2026-10-18', created_at: '2026-10-18T17:00:00Z', total: 320000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'Tunai' },
+  { id: 'trx-8', urutan: 9,  nomor: 'TRX-20261017-909BF1', invoice_no: 'TRX-20261017-909BF1', tanggal: '2026-10-17', created_at: '2026-10-17T18:00:00Z', total: 185000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'QRIS' },
+  { id: 'trx-9', urutan: 8,  nomor: 'TRX-20261015-4B8210', invoice_no: 'TRX-20261015-4B8210', tanggal: '2026-10-15', created_at: '2026-10-15T15:20:00Z', total: 275000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'Transfer' },
+  { id: 'trx-10', urutan: 7, nomor: 'TRX-20261014-77A124', invoice_no: 'TRX-20261014-77A124', tanggal: '2026-10-14', created_at: '2026-10-14T17:15:00Z', total: 165000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'Tunai' },
+  { id: 'trx-11', urutan: 6, nomor: 'TRX-20261012-302CD9', invoice_no: 'TRX-20261012-302CD9', tanggal: '2026-10-12', created_at: '2026-10-12T16:40:00Z', total: 210000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'Tunai' },
+  { id: 'trx-12', urutan: 5, nomor: 'TRX-20261010-2C9914', invoice_no: 'TRX-20261010-2C9914', tanggal: '2026-10-10', created_at: '2026-10-10T16:00:00Z', total: 220000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'Tunai' },
+  { id: 'trx-13', urutan: 4, nomor: 'TRX-20261008-118FA0', invoice_no: 'TRX-20261008-118FA0', tanggal: '2026-10-08', created_at: '2026-10-08T17:30:00Z', total: 175000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'Tunai' },
+  { id: 'trx-14', urutan: 3, nomor: 'TRX-20261006-554EA1', invoice_no: 'TRX-20261006-554EA1', tanggal: '2026-10-06', created_at: '2026-10-06T18:10:00Z', total: 135000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'QRIS' },
+  { id: 'trx-15', urutan: 2, nomor: 'TRX-20261004-902BC8', invoice_no: 'TRX-20261004-902BC8', tanggal: '2026-10-04', created_at: '2026-10-04T17:20:00Z', total: 142000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'Tunai' },
+  { id: 'trx-16', urutan: 1, nomor: 'TRX-20261002-4410E7', invoice_no: 'TRX-20261002-4410E7', tanggal: '2026-10-02', created_at: '2026-10-02T16:00:00Z', total: 115000, status: 'Tercatat', catatan: 'Pendapatan jamu', customer_name: 'Pendapatan jamu', payment_method: 'Tunai' }
 ];
 
 // 30 Stok Harian (15 produk tanggal 26 Okt + 15 produk tanggal 24 Okt)
@@ -96,12 +109,12 @@ export const initialSchema1State = {
 /**
  * Validasi aksi sebelum diterapkan ke state
  */
-export function validateAction(action, payload, state) {
+export function validateAction(action, payload, _state) {
   if (!action) {
     throw new Error('Aksi tidak boleh kosong.');
   }
 
-  const allowed = ['income', 'stocktake', 'variants', 'product', 'cancel', 'archive', 'settings', 'restore', 'migrate'];
+  const allowed = ['income', 'edit_sale', 'delete_sale', 'stocktake', 'variants', 'product', 'cancel', 'archive', 'settings', 'restore', 'migrate'];
   if (!allowed.includes(action)) {
     throw new Error(`Aksi "${action}" tidak didukung.`);
   }
@@ -111,8 +124,26 @@ export function validateAction(action, payload, state) {
       throw new Error('Payload income harus berupa objek.');
     }
     const total = Number(payload.total);
-    if (isNaN(total) || total < 0) {
+    if (!Number.isFinite(total) || total < 0) {
       throw new Error('Total pendapatan tidak valid.');
+    }
+  }
+
+  if (action === 'edit_sale') {
+    if (!payload || typeof payload !== 'object' || !payload.id || typeof payload.id !== 'string' || !payload.id.trim()) {
+      throw new Error('ID transaksi wajib disertakan untuk mengubah transaksi.');
+    }
+    if (payload.total !== undefined) {
+      const total = Number(payload.total);
+      if (!Number.isFinite(total) || total < 0) {
+        throw new Error('Total transaksi tidak valid.');
+      }
+    }
+  }
+
+  if (action === 'delete_sale') {
+    if (!payload || typeof payload !== 'object' || !payload.id || typeof payload.id !== 'string' || !payload.id.trim()) {
+      throw new Error('ID transaksi wajib disertakan untuk menghapus transaksi.');
     }
   }
 
@@ -129,9 +160,11 @@ export function validateAction(action, payload, state) {
     if (!payload || typeof payload !== 'object') {
       throw new Error('Payload produk harus berupa objek.');
     }
-    const name = payload.nama || payload.name;
-    if (!name || typeof name !== 'string' || !name.trim()) {
-      throw new Error('Nama produk tidak boleh kosong.');
+    if (action === 'product' || payload.nama || payload.name) {
+      const name = payload.nama || payload.name;
+      if (action === 'product' && (!name || typeof name !== 'string' || !name.trim())) {
+        throw new Error('Nama produk tidak boleh kosong.');
+      }
     }
   }
 
@@ -149,7 +182,7 @@ export function validateAction(action, payload, state) {
 }
 
 /**
- * Menerapkan aksi ke state secara deterministik
+ * Menerapkan aksi ke state secara deterministik dan mengembalikan metadata mutasi inkremental
  */
 export function applyAction(state, action, payload) {
   validateAction(action, payload, state);
@@ -157,59 +190,121 @@ export function applyAction(state, action, payload) {
 
   switch (action) {
     case 'income': {
-      const now = new Date();
-      const dateStr = (payload.tanggal || payload.date || now.toISOString().slice(0, 10)).slice(0, 10);
+      const jakartaToday = getJakartaTodayIso();
+      const dateStr = String(payload.tanggal || payload.date || jakartaToday).slice(0, 10);
       const randomPart = Math.random().toString(16).substring(2, 8).toUpperCase();
       const datePart = dateStr.replace(/-/g, '');
       const invoiceNo = payload.nomor || payload.invoice_no || `TRX-${datePart}-${randomPart}`;
-      
+
+      const existingList = next.transactions || next.sales || [];
+      const existingIndex = payload.id ? existingList.findIndex(t => t.id === payload.id) : -1;
+
       const newTrx = {
         id: payload.id || `trx-${Date.now()}-${randomPart}`,
         nomor: invoiceNo,
         invoice_no: invoiceNo,
         tanggal: dateStr,
         date: dateStr,
-        total: Number(payload.total) || 0,
+        total: Math.round(Number(payload.total) || 0),
         status: 'Tercatat',
-        catatan: payload.catatan || payload.notes || payload.customer_name || 'Pendapatan jamu',
-        customer_name: payload.customer_name || payload.catatan || 'Pendapatan jamu',
+        catatan: String(payload.catatan || payload.notes || payload.customer_name || 'Pendapatan jamu').trim(),
+        customer_name: String(payload.customer_name || payload.catatan || 'Pendapatan jamu').trim(),
         payment_method: payload.payment_method || 'Tunai',
         items: payload.items || [],
         payload: {
           items: payload.items || [],
           payment_method: payload.payment_method || 'Tunai',
-          customer_name: payload.customer_name || 'Pendapatan jamu'
+          customer_name: String(payload.customer_name || payload.catatan || 'Pendapatan jamu').trim()
         }
       };
 
-      const existingIndex = (next.transactions || []).findIndex(t => t.id === newTrx.id);
       if (existingIndex >= 0) {
-        next.transactions[existingIndex] = {
-          ...next.transactions[existingIndex],
+        existingList[existingIndex] = {
+          ...existingList[existingIndex],
           ...newTrx,
-          created_at: next.transactions[existingIndex].created_at,
-          urutan: next.transactions[existingIndex].urutan
+          created_at: existingList[existingIndex].created_at,
+          urutan: existingList[existingIndex].urutan
         };
+        next.transactions = existingList;
       } else {
-        next.transactions = [newTrx, ...(next.transactions || [])];
+        next.transactions = [newTrx, ...existingList];
       }
       next.sales = next.transactions;
       break;
     }
 
+    case 'edit_sale': {
+      const targetId = String(payload.id).trim();
+      const list = next.transactions || next.sales || [];
+      const idx = list.findIndex(t => t.id === targetId);
+      if (idx === -1) {
+        const err = new Error(`Transaksi dengan ID ${targetId} tidak ditemukan.`);
+        err.status = 404;
+        throw err;
+      }
+      const existing = list[idx];
+      const nextDate = payload.tanggal || payload.date
+        ? String(payload.tanggal || payload.date).slice(0, 10)
+        : (existing.tanggal || existing.date);
+      const nextTotal = payload.total !== undefined
+        ? Math.max(0, Math.round(Number(payload.total)))
+        : Number(existing.total || 0);
+      const nextNotes = payload.catatan !== undefined || payload.notes !== undefined
+        ? String(payload.catatan ?? payload.notes ?? '').trim()
+        : (existing.catatan ?? existing.notes ?? '');
+      const nextCustomer = payload.customer_name !== undefined
+        ? String(payload.customer_name).trim()
+        : (nextNotes || existing.customer_name || 'Pendapatan jamu');
+      const nextPayment = payload.payment_method || existing.payment_method || 'Tunai';
+      const nextStatus = payload.status || existing.status || 'Tercatat';
+
+      list[idx] = {
+        ...existing,
+        tanggal: nextDate,
+        date: nextDate,
+        total: nextTotal,
+        catatan: nextNotes,
+        notes: nextNotes,
+        customer_name: nextCustomer,
+        payment_method: nextPayment,
+        status: nextStatus,
+        payload: {
+          ...(existing.payload || {}),
+          customer_name: nextCustomer,
+          payment_method: nextPayment,
+          items: existing.items || existing.payload?.items || []
+        }
+      };
+      next.transactions = list;
+      next.sales = list;
+      break;
+    }
+
+    case 'delete_sale': {
+      const targetId = String(payload.id).trim();
+      const list = next.transactions || next.sales || [];
+      const exists = list.some(t => t.id === targetId);
+      if (!exists) {
+        const err = new Error(`Transaksi dengan ID ${targetId} tidak ditemukan.`);
+        err.status = 404;
+        throw err;
+      }
+      next.transactions = list.filter(t => t.id !== targetId);
+      next.sales = next.transactions;
+      break;
+    }
+
     case 'stocktake': {
-      const date = payload.tanggal || payload.date || new Date().toISOString().slice(0, 10);
+      const date = String(payload.tanggal || payload.date || getJakartaTodayIso()).slice(0, 10);
       const items = payload.items || payload.stocks || {};
       const statuses = payload.statuses || {};
 
-      // Pastikan mengambil daftar stok dari sumber mana pun yang tersedia
-      let currentStocks = [
+      const currentStocks = [
         ...(next.dailyStocks || next.stockEntries || next.stok_harian || [])
       ];
 
       Object.entries(items).forEach(([prodId, amount]) => {
-        const qty = Math.max(0, Number(amount) || 0);
-        // Cari produk berdasarkan ID, kode, code, atau sku
+        const qty = Math.max(0, Math.round(Number(amount) || 0));
         const p = (next.products || []).find(x =>
           x.id === prodId ||
           x.kode === prodId ||
@@ -219,7 +314,7 @@ export function applyAction(state, action, payload) {
           (x.id === 'bd9a7a65-bcc0-5ae9-ba2d-2790cc7ab274' && (prodId === 'prod-15' || prodId === 'ML'))
         );
         const resolvedProdId = p ? p.id : prodId;
-        const userStatus = statuses[prodId] || (p && statuses[p.id]) || (qty > (p?.min_stock || 2) ? 'Stok aman' : 'Stok menipis');
+        const userStatus = statuses[prodId] || (p && statuses[p.id]) || (qty > (p?.min_stock ?? 2) ? 'Stok aman' : 'Stok menipis');
 
         if (p) {
           p.stock = qty;
@@ -228,13 +323,13 @@ export function applyAction(state, action, payload) {
           if (!p.payload) p.payload = {};
           p.payload.stock = qty;
           p.payload.status = userStatus;
+          p.payload.last_updated = date;
         }
 
-        // Cari atau perbarui entri stok harian untuk produk dan tanggal ini
         const matchIdx = currentStocks.findIndex(s => {
           const sPid = s.produk_id || s.productId;
           const isSameProd = sPid === resolvedProdId || (p && (sPid === p.id || sPid === p.kode || sPid === p.code || sPid === p.sku));
-          const sDate = s.tanggal || s.date;
+          const sDate = String(s.tanggal || s.date || '').slice(0, 10);
           return isSameProd && sDate === date;
         });
 
@@ -259,7 +354,6 @@ export function applyAction(state, action, payload) {
         }
       });
 
-      // Terapkan ke semua nama properti agar konsisten
       next.dailyStocks = currentStocks;
       next.stockEntries = currentStocks;
       next.stok_harian = currentStocks;
@@ -269,35 +363,38 @@ export function applyAction(state, action, payload) {
     case 'product':
     case 'variants': {
       const prodId = payload.id || `prod-${Date.now()}`;
-      const existingIdx = (next.products || []).findIndex(p => p.id === prodId || p.kode === payload.kode);
-      
+      const existingIdx = (next.products || []).findIndex(p => p.id === prodId || (payload.kode && p.kode === payload.kode));
+      const existing = existingIdx >= 0 ? next.products[existingIdx] : {};
+
       const updatedProd = {
-        id: prodId,
-        urutan: existingIdx >= 0 ? next.products[existingIdx].urutan : (next.products?.length || 0) + 1,
-        kode: payload.kode || payload.code || payload.sku || 'JH',
-        code: payload.kode || payload.code || payload.sku || 'JH',
-        sku: payload.kode || payload.code || payload.sku || 'JH',
-        nama: payload.nama || payload.name || 'Produk',
-        name: payload.nama || payload.name || 'Produk',
-        satuan: payload.satuan || payload.unit || 'BOTOL',
-        unit: payload.satuan || payload.unit || 'BOTOL',
-        harga: Number(payload.harga || payload.price || payload.sell_price || 0),
-        price: Number(payload.harga || payload.price || payload.sell_price || 0),
-        sell_price: Number(payload.harga || payload.price || payload.sell_price || 0),
-        buy_price: Number(payload.buy_price || 0),
-        stock: Number(payload.stock !== undefined ? payload.stock : 0),
-        min_stock: Number(payload.min_stock !== undefined ? payload.min_stock : 2),
-        aktif: payload.aktif !== undefined ? Boolean(payload.aktif) : true,
-        active: payload.aktif !== undefined ? Boolean(payload.aktif) : true,
+        ...existing,
+        id: existing.id || prodId,
+        urutan: existingIdx >= 0 ? existing.urutan : (next.products?.length || 0) + 1,
+        kode: payload.kode || payload.code || payload.sku || existing.kode || 'JH',
+        code: payload.kode || payload.code || payload.sku || existing.code || 'JH',
+        sku: payload.kode || payload.code || payload.sku || existing.sku || 'JH',
+        nama: payload.nama || payload.name || existing.nama || 'Produk',
+        name: payload.nama || payload.name || existing.name || 'Produk',
+        satuan: payload.satuan || payload.unit || existing.satuan || 'BOTOL',
+        unit: payload.satuan || payload.unit || existing.unit || 'BOTOL',
+        harga: Number(payload.harga ?? payload.price ?? payload.sell_price ?? existing.harga ?? 0),
+        price: Number(payload.harga ?? payload.price ?? payload.sell_price ?? existing.price ?? 0),
+        sell_price: Number(payload.harga ?? payload.price ?? payload.sell_price ?? existing.sell_price ?? 0),
+        buy_price: Number(payload.buy_price ?? existing.buy_price ?? 0),
+        stock: Number(payload.stock !== undefined ? payload.stock : (existing.stock ?? 0)),
+        min_stock: Number(payload.min_stock !== undefined ? payload.min_stock : (existing.min_stock ?? 2)),
+        aktif: payload.aktif !== undefined ? Boolean(payload.aktif) : (existing.aktif !== undefined ? existing.aktif : true),
+        active: payload.aktif !== undefined ? Boolean(payload.aktif) : (existing.active !== undefined ? existing.active : true),
         payload: {
-          buy_price: Number(payload.buy_price || 0),
-          stock: Number(payload.stock !== undefined ? payload.stock : 0),
-          min_stock: Number(payload.min_stock !== undefined ? payload.min_stock : 2)
+          ...(existing.payload || {}),
+          buy_price: Number(payload.buy_price ?? existing.buy_price ?? 0),
+          stock: Number(payload.stock !== undefined ? payload.stock : (existing.stock ?? 0)),
+          min_stock: Number(payload.min_stock !== undefined ? payload.min_stock : (existing.min_stock ?? 2))
         }
       };
 
       if (existingIdx >= 0) {
-        next.products[existingIdx] = { ...next.products[existingIdx], ...updatedProd };
+        next.products[existingIdx] = updatedProd;
       } else {
         next.products.push(updatedProd);
       }
@@ -306,22 +403,25 @@ export function applyAction(state, action, payload) {
 
     case 'cancel': {
       const targetId = payload.id || payload.nomor || payload.invoice_no;
-      const trx = (next.transactions || []).find(t => t.id === targetId || t.nomor === targetId || t.invoice_no === targetId);
+      const list = next.transactions || next.sales || [];
+      const trx = list.find(t => t.id === targetId || t.nomor === targetId || t.invoice_no === targetId);
       if (trx) {
-        trx.status = 'Batal';
+        trx.status = 'Dibatalkan';
         if (!trx.payload) trx.payload = {};
         trx.payload.cancellation_reason = payload.alasan || payload.reason || 'Dibatalkan pemilik';
         trx.payload.cancelled_at = new Date().toISOString();
       }
-      next.sales = next.transactions;
+      next.transactions = list;
+      next.sales = list;
       break;
     }
 
     case 'archive': {
       const beforeDate = payload.beforeDate || payload.tanggal;
       if (beforeDate) {
-        const archived = (next.transactions || []).filter(t => t.tanggal < beforeDate);
-        next.transactions = (next.transactions || []).filter(t => t.tanggal >= beforeDate);
+        const list = next.transactions || next.sales || [];
+        const archived = list.filter(t => (t.tanggal || t.date || '') < beforeDate);
+        next.transactions = list.filter(t => (t.tanggal || t.date || '') >= beforeDate);
         next.sales = next.transactions;
         next.archive = [...archived, ...(next.archive || [])];
       }

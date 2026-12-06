@@ -1,4 +1,8 @@
 # Optional example. In Cloudflare Pages dashboard use:
 # Build command: npm run build
 # Build output directory: dist
-# Environment variables: VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY
+# Server-side Environment Variables (Production & Preview):
+#   SUPABASE_URL
+#   SUPABASE_SERVICE_ROLE_KEY
+#   OWNER_ACCESS_CODE
+#   OWNER_SESSION_SECRET (optional random secret for signing HttpOnly cookies across workers)

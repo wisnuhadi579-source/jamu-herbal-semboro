@@ -1,5 +1,5 @@
 // ============================================================================
-// test/jamu-storage.test.js - Test Suite untuk Migrasi 002 & Server API
+// test/jamu-storage.test.js - Test Suite untuk Migrasi 002/003 & Server API
 // ============================================================================
 
 import test from 'node:test';
@@ -8,136 +8,167 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { getStore, updateStore } from '../server/store-service.js';
+import { resetLocalMemory } from '../server/supabase-db.js';
 import { authenticateOwner, lockOwnerSession, isOwnerAuthenticated } from '../server/owner-auth.js';
 
-test('1. Verifikasi File Migrasi 002 Jamu Herbal Tabel Terpisah', () => {
-  const sqlPath = path.resolve('supabase/002_Jamu_Herbal_Tabel_Terpisah.sql');
-  assert.ok(fs.existsSync(sqlPath), 'File 002_Jamu_Herbal_Tabel_Terpisah.sql harus ada');
-  const sql = fs.readFileSync(sqlPath, 'utf8');
+const testEnv = { USE_MEMORY_STORE: 'true' };
 
-  // Periksa 6 tabel utama
-  assert.match(sql, /create table if not exists public\.produk/i, 'Harus mendefinisikan public.produk');
-  assert.match(sql, /create table if not exists public\.transaksi_penjualan/i, 'Harus mendefinisikan public.transaksi_penjualan');
-  assert.match(sql, /create table if not exists public\.stok_harian/i, 'Harus mendefinisikan public.stok_harian');
-  assert.match(sql, /create table if not exists public\.mutasi_stok/i, 'Harus mendefinisikan public.mutasi_stok');
-  assert.match(sql, /create table if not exists public\.jamu_meta/i, 'Harus mendefinisikan public.jamu_meta');
-  assert.match(sql, /create table if not exists public\.owner_attempts/i, 'Harus mendefinisikan public.owner_attempts');
+test('1. Verifikasi File Migrasi 002 & 003 (Safe Persistence Tanpa DELETE Tanpa WHERE)', () => {
+  const sql002Path = path.resolve('supabase/002_Jamu_Herbal_Tabel_Terpisah.sql');
+  const sql003Path = path.resolve('supabase/003_Fix_Safe_Persistence_And_RPC.sql');
+  assert.ok(fs.existsSync(sql002Path), 'File 002_Jamu_Herbal_Tabel_Terpisah.sql harus ada');
+  assert.ok(fs.existsSync(sql003Path), 'File 003_Fix_Safe_Persistence_And_RPC.sql harus ada');
 
-  // Periksa fungsi RPC jamu_storage
-  assert.match(sql, /create or replace function public\.jamu_storage/i, 'Harus mendefinisikan public.jamu_storage');
-  assert.match(sql, /operation = 'read'/i, 'Harus mendukung operasi read');
-  assert.match(sql, /operation = 'update'/i, 'Harus mendukung operasi update');
-  assert.match(sql, /operation = 'insert'/i, 'Harus mendukung operasi insert');
-  assert.match(sql, /operation = 'attempt'/i, 'Harus mendukung operasi attempt');
-  assert.match(sql, /operation = 'cleanup'/i, 'Harus mendukung operasi cleanup');
+  const sql003 = fs.readFileSync(sql003Path, 'utf8');
+  assert.match(sql003, /create or replace function public\.jamu_storage/i, 'Harus mendefinisikan public.jamu_storage');
+  assert.match(sql003, /operation = 'read'/i);
+  assert.match(sql003, /operation = 'upsert_sale'/i);
+  assert.match(sql003, /operation = 'update_sale'/i);
+  assert.match(sql003, /operation = 'delete_sale'/i);
+  assert.match(sql003, /operation = 'upsert_stock'/i);
+  assert.match(sql003, /operation = 'upsert_product'/i);
+  assert.match(sql003, /operation = 'update'/i);
+  assert.match(sql003, /grant execute on function public\.jamu_storage\(text, jsonb\) to service_role/i);
+
+  // Pastikan setiap pernyataan DELETE pada 003 selalu memiliki klausa WHERE (tanpa WHERE TRUE)
+  const deleteMatches = [...sql003.matchAll(/delete\s+from\s+[\w.]+\s*([^;]*);/gi)];
+  assert.ok(deleteMatches.length > 0, 'Harus memiliki operasi delete terfilter');
+  for (const m of deleteMatches) {
+    assert.match(m[1], /\bwhere\b/i, `DELETE harus memakai WHERE: ${m[0]}`);
+    assert.doesNotMatch(m[1], /\bwhere\s+true\b/i, 'Tidak boleh memakai WHERE TRUE');
+  }
 });
 
 test('2. Data Sumber Awal Oktober 2026: 15 Produk, 16 Transaksi, 30 Stok Harian, Omzet Rp4.687.000', async () => {
-  const store = await getStore(false);
+  resetLocalMemory();
+  const store = await getStore(false, testEnv);
 
-  assert.ok(store.state.products.length >= 15, 'Harus ada minimal 15 produk jamu');
-  assert.ok(store.state.transactions.length >= 16, 'Harus memuat minimal 16 transaksi penjualan');
-  assert.ok(store.state.dailyStocks.length >= 30, 'Harus memuat minimal 30 catatan stok harian');
+  assert.equal(store.state.products.length, 15, 'Harus ada 15 produk jamu');
+  assert.equal(store.state.transactions.length, 16, 'Harus memuat 16 transaksi penjualan awal');
+  assert.equal(store.state.dailyStocks.length, 30, 'Harus memuat 30 catatan stok harian awal');
 
-  // Transaksi baseline Oktober 2026 (16 transaksi awal)
-  const octTransactions = store.state.transactions.filter(t => 
-    (t.tanggal || t.date || '').startsWith('2026-10') &&
-    t.customer_name !== 'Pelanggan Uji' &&
-    !(t.nomor || t.invoice_no || '').includes('20261028') &&
-    (t.tanggal || t.date || '') <= '2026-10-26'
-  );
-  if (octTransactions.length >= 16) {
-    const baseline16 = octTransactions.slice(0, 16);
-    const baselineOmzet = baseline16.reduce((acc, t) => acc + Number(t.total), 0);
-    assert.equal(baselineOmzet, 4687000, 'Total omzet transaksi baseline Oktober harus tepat Rp4.687.000');
-  }
+  const baselineOmzet = store.state.transactions.reduce((acc, t) => acc + Number(t.total), 0);
+  assert.equal(baselineOmzet, 4687000, 'Total omzet transaksi baseline Oktober harus tepat Rp4.687.000');
 
-  // Stok 26 Oktober: H 10, KS 12, SS 4, SP 10, M 7, K 4, O 14, P 3, B 3, HJ 7, PB 5, PLS 3, DRT 3, KCM 2 (BOTOL); ML 28 PCS
   const expectedStocks = {
     H: 10, KS: 12, SS: 4, SP: 10, M: 7, K: 4, O: 14, P: 3, B: 3, HJ: 7, PB: 5, PLS: 3, DRT: 3, KCM: 2, ML: 28
   };
-
   for (const [code, expectedQty] of Object.entries(expectedStocks)) {
     const prod = store.state.products.find(p => p.kode === code || p.sku === code || p.code === code);
     assert.ok(prod, `Produk dengan kode ${code} harus ditemukan`);
-    assert.ok(typeof prod.stock === 'number', `Stok produk ${code} harus bertipe number`);
+    assert.equal(prod.stock, expectedQty, `Stok awal ${code} harus ${expectedQty}`);
   }
 });
 
-test('3. Input Pendapatan (income): Menambah Transaksi Tanpa Mengurangi Stok Harian Otomatis', async () => {
-  const current = await getStore(true);
-  const initialTrxCount = current.state.transactions.length;
+test('3. Transaksi Harian, Tanggal Sebelumnya, Edit, dan Hapus Satu Transaksi Secara Aman', async () => {
+  resetLocalMemory();
+  let current = await getStore(true, testEnv);
+  const initialCount = current.state.transactions.length;
   const initialStockH = current.state.products.find(p => p.kode === 'H').stock;
 
-  const res = await updateStore({
+  // A. Tambah transaksi tanggal sebelumnya
+  current = await updateStore({
     revision: current.revision,
     action: 'income',
     payload: {
+      id: 'trx-uji-prev',
+      tanggal: '2026-12-05',
       total: 100000,
-      customer_name: 'Pelanggan Uji',
-      payment_method: 'Tunai',
-      items: [{ product_id: 'prod-1', qty: 2, unit_price: 8000 }]
+      customer_name: 'Pelanggan Uji Kemarin',
+      payment_method: 'Tunai'
     }
-  }, true);
+  }, true, testEnv);
+  assert.equal(current.state.transactions.length, initialCount + 1);
 
-  assert.equal(res.state.transactions.length, initialTrxCount + 1, 'Jumlah transaksi harus bertambah 1');
-  assert.equal(res.state.transactions[0].total, 100000);
-  assert.equal(res.state.transactions[0].status, 'Tercatat');
+  // B. Tambah dua transaksi di tanggal yang sama
+  current = await updateStore({
+    revision: current.revision,
+    action: 'income',
+    payload: {
+      id: 'trx-uji-1',
+      tanggal: '2026-12-06',
+      total: 150000,
+      customer_name: 'Pelanggan Uji 1',
+      payment_method: 'Tunai'
+    }
+  }, true, testEnv);
+  current = await updateStore({
+    revision: current.revision,
+    action: 'income',
+    payload: {
+      id: 'trx-uji-2',
+      tanggal: '2026-12-06',
+      total: 250000,
+      customer_name: 'Pelanggan Uji 2',
+      payment_method: 'QRIS'
+    }
+  }, true, testEnv);
+  assert.equal(current.state.transactions.length, initialCount + 3);
 
-  // Aturan asli: Stok harian tidak otomatis dikurangi oleh catatan pendapatan
-  const postStockH = res.state.products.find(p => p.kode === 'H').stock;
-  assert.equal(postStockH, initialStockH, 'Stok produk tidak boleh otomatis berkurang oleh catatan pendapatan');
+  // Stok tidak boleh berkurang otomatis oleh pencatatan pendapatan
+  assert.equal(current.state.products.find(p => p.kode === 'H').stock, initialStockH);
+
+  // C. Edit satu transaksi tanpa mengubah transaksi lain
+  current = await updateStore({
+    revision: current.revision,
+    action: 'edit_sale',
+    payload: {
+      id: 'trx-uji-1',
+      tanggal: '2026-12-06',
+      total: 175000,
+      notes: 'Pelanggan Uji 1 Diedit',
+      payment_method: 'Transfer',
+      status: 'Tercatat'
+    }
+  }, true, testEnv);
+  const edited = current.state.transactions.find(t => t.id === 'trx-uji-1');
+  assert.equal(edited.total, 175000);
+  assert.equal(edited.payment_method, 'Transfer');
+  assert.equal(current.state.transactions.length, initialCount + 3);
+
+  // D. Hapus satu transaksi tanpa memengaruhi transaksi lain
+  current = await updateStore({
+    revision: current.revision,
+    action: 'delete_sale',
+    payload: { id: 'trx-uji-1' }
+  }, true, testEnv);
+  assert.equal(current.state.transactions.length, initialCount + 2);
+  assert.equal(current.state.transactions.find(t => t.id === 'trx-uji-1'), undefined);
+  assert.ok(current.state.transactions.find(t => t.id === 'trx-uji-2'), 'Transaksi lain harus tetap ada');
 });
 
-test('4. Input Stok (stocktake): Menyesuaikan Stok Produk dan Menambah Catatan Stok Harian', async () => {
-  const current = await getStore(true);
-  const prod1 = current.state.products[0];
-  const prod2 = current.state.products[1];
-  const prod1Id = prod1.id;
-  const prod2Id = prod2.id;
-  const originalStock1 = prod1.stock;
-  const originalStock2 = prod2.stock;
+test('4. Input Stok (stocktake): Menyesuaikan Stok Produk Tanpa Menghapus Riwayat Transaksi', async () => {
+  resetLocalMemory();
+  const current = await getStore(true, testEnv);
+  const prod1Id = current.state.products[0].id;
+  const prod2Id = current.state.products[1].id;
+  const initialTrxCount = current.state.transactions.length;
 
-  try {
-    const res = await updateStore({
-      revision: current.revision,
-      action: 'stocktake',
-      payload: {
-        tanggal: '2026-10-28',
-        items: {
-          [prod1Id]: 15,
-          [prod2Id]: 20
-        }
+  const res = await updateStore({
+    revision: current.revision,
+    action: 'stocktake',
+    payload: {
+      tanggal: '2026-12-06',
+      items: {
+        [prod1Id]: 15,
+        [prod2Id]: 2
+      },
+      statuses: {
+        [prod1Id]: 'Stok aman',
+        [prod2Id]: 'Stok menipis'
       }
-    }, true);
+    }
+  }, true, testEnv);
 
-    const updatedProd1 = res.state.products.find(p => p.id === prod1Id);
-    assert.equal(updatedProd1.stock, 15, 'Stok prod-1 harus menjadi 15');
-
-    const updatedProd2 = res.state.products.find(p => p.id === prod2Id);
-    assert.equal(updatedProd2.stock, 20, 'Stok prod-2 harus menjadi 20');
-
-    const stockEntry = res.state.dailyStocks.find(s => (s.produk_id === prod1Id || s.productId === prod1Id) && (s.tanggal === '2026-10-28' || s.date === '2026-10-28'));
-    assert.ok(stockEntry, 'Harus mencatat baris baru pada stok_harian untuk tanggal 2026-10-28');
-    assert.equal(stockEntry.qty || stockEntry.jumlah, 15);
-  } finally {
-    const latest = await getStore(true);
-    await updateStore({
-      revision: latest.revision,
-      action: 'stocktake',
-      payload: {
-        tanggal: '2026-10-29',
-        items: {
-          [prod1Id]: originalStock1,
-          [prod2Id]: originalStock2
-        }
-      }
-    }, true);
-  }
+  assert.equal(res.state.products.find(p => p.id === prod1Id).stock, 15);
+  assert.equal(res.state.products.find(p => p.id === prod2Id).stock, 2);
+  assert.equal(res.state.products.find(p => p.id === prod2Id).status, 'Stok menipis');
+  assert.equal(res.state.transactions.length, initialTrxCount, 'Riwayat transaksi tidak boleh hilang saat update stok');
 });
 
-test('5. Keamanan Akses: Viewer Tidak Dapat Mengubah Data (403 Forbidden)', async () => {
-  const current = await getStore(false);
+test('5. Keamanan Akses & Fail-Closed: Viewer 403, Konflik 409, dan Server Tanpa Config 503', async () => {
+  resetLocalMemory();
+  const current = await getStore(false, testEnv);
 
   await assert.rejects(
     async () => {
@@ -145,64 +176,56 @@ test('5. Keamanan Akses: Viewer Tidak Dapat Mengubah Data (403 Forbidden)', asyn
         revision: current.revision,
         action: 'income',
         payload: { total: 50000 }
-      }, false); // canEdit = false
+      }, false, testEnv);
     },
-    (err) => {
-      assert.equal(err.status, 403, 'Harus melempar HTTP 403');
-      return true;
-    }
+    (err) => err.status === 403
   );
-});
 
-test('6. Optimistic Concurrency: Dua Pembaruan dengan Revisi Sama Menghasilkan Konflik (409)', async () => {
-  const current = await getStore(true);
-  const initialRev = current.revision;
-
-  // Pembaruan pertama dengan revisi initialRev -> Berhasil
+  // Optimistic concurrency 409
   const update1 = await updateStore({
-    revision: initialRev,
+    revision: current.revision,
     action: 'settings',
-    payload: { storeName: 'Jamu Herbal Baru' }
-  }, true);
+    payload: { storeName: 'Jamu Herbal Semboro' }
+  }, true, testEnv);
+  assert.equal(update1.revision, current.revision + 1);
 
-  assert.equal(update1.revision, initialRev + 1, 'Revisi harus naik menjadi initialRev + 1');
-
-  // Pembaruan kedua yang masih memakai initialRev yang basi -> Konflik 409
   await assert.rejects(
     async () => {
       await updateStore({
-        revision: initialRev, // revisi basi
+        revision: current.revision,
         action: 'settings',
-        payload: { storeName: 'Jamu Herbal Lain' }
-      }, true);
+        payload: { storeName: 'Konflik' }
+      }, true, testEnv);
     },
-    (err) => {
-      assert.equal(err.status, 409, 'Harus melempar HTTP 409 Conflict');
-      return true;
-    }
+    (err) => err.status === 409
+  );
+
+  // Server tanpa kredensial Supabase wajib melempar 503 (tidak diam-diam memakai mock/demo)
+  await assert.rejects(
+    async () => {
+      await getStore(false, {});
+    },
+    (err) => err.status === 503
   );
 });
 
-test('7. Otorisasi Pemilik: Login Kode, Session Cookie HttpOnly, dan Logout', () => {
-  const validCode = process.env.OWNER_ACCESS_CODE || 'jamu2026';
+test('6. Otorisasi Pemilik: Login Kode, Session Cookie HttpOnly, dan Logout', () => {
+  const validCode = process.env.OWNER_ACCESS_CODE || 'WISNU';
 
-  // Kode salah -> 401
-  const badAuth = authenticateOwner('wrong-code-xyz');
+  const badAuth = authenticateOwner('wrong-code-xyz', '127.0.0.1', true);
   assert.equal(badAuth.success, false);
   assert.equal(badAuth.status, 401);
 
-  // Kode benar -> 200 dan menghasilkan cookie
-  const goodAuth = authenticateOwner(validCode);
+  const goodAuth = authenticateOwner(validCode, '127.0.0.1', true);
   assert.equal(goodAuth.success, true);
   assert.ok(goodAuth.cookieHeader.includes('HttpOnly'), 'Cookie harus HttpOnly');
-  assert.ok(goodAuth.cookieHeader.includes('SameSite=Strict'), 'Cookie harus SameSite=Strict');
+  assert.ok(goodAuth.cookieHeader.includes('SameSite=None'), 'Cookie HTTPS harus SameSite=None');
+  assert.ok(goodAuth.cookieHeader.includes('Secure'), 'Cookie HTTPS harus Secure');
 
-  // Verifikasi cookie
   const cookieVal = goodAuth.cookieHeader.split(';')[0].split('=')[1];
   const reqMock = { headers: { cookie: `jamu_owner_session=${cookieVal}` } };
-  assert.equal(isOwnerAuthenticated(reqMock), true, 'Request dengan session cookie yang sah harus terautentikasi');
+  assert.equal(isOwnerAuthenticated(reqMock), true, 'Request dengan session cookie sah harus terautentikasi');
 
-  // Logout -> cookie dikosongkan
-  const logout = lockOwnerSession();
+  const logout = lockOwnerSession(true);
   assert.ok(logout.cookieHeader.includes('Max-Age=0'), 'Logout harus menghapus cookie');
 });

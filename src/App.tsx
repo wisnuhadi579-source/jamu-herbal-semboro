@@ -6,8 +6,8 @@ import {
   Sprout, Trash2, TrendingUp, Unlock, X
 } from "lucide-react";
 import {
-  createSale, deleteProduct, demoProducts, demoSales,
-  getProducts, getSales, saveProduct, fetchStore,
+  createSale, deleteProduct, deleteSale,
+  saveProduct, fetchStore, updateSale,
   recordStocktake, authenticateOwnerApi, logoutOwnerApi,
   isSupabaseConfigured
 } from "./lib/data";
@@ -230,8 +230,17 @@ export default function App() {
     return formatIndonesianDate(currentDate);
   }, [currentDate]);
 
-  // Transaction detail modal
+  // Transaction detail modal & edit/delete state
   const [selectedSale, setSelectedSale] = useState<Sale | null>(null);
+  const [editingSale, setEditingSale] = useState(false);
+  const [confirmDeleteSale, setConfirmDeleteSale] = useState(false);
+  const [saleEditDraft, setSaleEditDraft] = useState({
+    tanggal: "",
+    total: "",
+    payment_method: "Tunai",
+    notes: "",
+    status: "Tercatat"
+  });
 
   // Cart & POS
   const [cart, setCart] = useState<{ product_id: string; qty: number; unit_price: number }[]>([]);
@@ -262,9 +271,14 @@ export default function App() {
   // Calculations
   const { monthIso, isoDate: todayIso } = useMemo(() => getJakartaDateParts(currentDate), [currentDate]);
 
+  const isCancelledSale = (s: Sale) => {
+    const st = String(s.status || "").trim().toLowerCase();
+    return st === "dibatalkan" || st === "batal" || st === "cancelled" || st === "void";
+  };
+
   const totalMonthRevenue = useMemo(() => {
     const monthSales = sales.filter(s => {
-      if (s.status === "Dibatalkan" || s.status === "Batal") return false;
+      if (isCancelledSale(s)) return false;
       return getSaleDate(s).startsWith(monthIso);
     });
     return monthSales.reduce((acc, s) => acc + Number(s.total || 0), 0);
@@ -273,7 +287,7 @@ export default function App() {
   const yesterdayRevenue = useMemo(() => {
     const yesterdayIso = getJakartaYesterdayIso(currentDate);
     const yesterdaySales = sales.filter(s => {
-      if (s.status === "Dibatalkan" || s.status === "Batal") return false;
+      if (isCancelledSale(s)) return false;
       return getSaleDate(s) === yesterdayIso;
     });
     return yesterdaySales.reduce((acc, s) => acc + Number(s.total || 0), 0);
@@ -397,8 +411,14 @@ export default function App() {
     setError("");
     setNotice("");
     try {
-      await recordStocktake({ [quickStockProduct.id]: Math.max(0, quickStockVal) });
-      setNotice(`Stok ${quickStockProduct.sku || quickStockProduct.name} diperbarui menjadi ${quickStockVal} ${quickStockProduct.unit}.`);
+      const nextQty = Math.max(0, quickStockVal);
+      const nextStatus = nextQty <= quickStockProduct.min_stock ? "Stok menipis" : "Stok aman";
+      await recordStocktake(
+        { [quickStockProduct.id]: nextQty },
+        getTodayIsoDate(),
+        { [quickStockProduct.id]: nextStatus }
+      );
+      setNotice(`Stok ${quickStockProduct.sku || quickStockProduct.name} diperbarui menjadi ${nextQty} ${quickStockProduct.unit}.`);
       setQuickStockProduct(null);
       await refresh();
     } catch (err) {
@@ -1125,7 +1145,11 @@ export default function App() {
         <div
           className="modal-backdrop"
           onMouseDown={e => {
-            if (e.target === e.currentTarget) setSelectedSale(null);
+            if (e.target === e.currentTarget) {
+              setSelectedSale(null);
+              setEditingSale(false);
+              setConfirmDeleteSale(false);
+            }
           }}
         >
           <div className="modal">
@@ -1137,47 +1161,242 @@ export default function App() {
               </div>
               <button
                 className="icon-btn"
-                onClick={() => setSelectedSale(null)}
+                onClick={() => {
+                  setSelectedSale(null);
+                  setEditingSale(false);
+                  setConfirmDeleteSale(false);
+                }}
                 aria-label="Tutup"
               >
                 <X size={17} />
               </button>
             </div>
 
-            <div style={{ background: "#f8faf7", border: "1px solid #e7eee5", borderRadius: 8, padding: 16, marginBottom: 16 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8, fontSize: "12px" }}>
-                <span style={{ color: "#7a887b" }}>Keterangan / Pelanggan</span>
-                <strong>{selectedSale.customer_name || "Pendapatan jamu"}</strong>
-              </div>
-              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8, fontSize: "12px" }}>
-                <span style={{ color: "#7a887b" }}>Metode Pembayaran</span>
-                <span className="trx-status-pill">{selectedSale.payment_method}</span>
-              </div>
-              <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8, fontSize: "12px" }}>
-                <span style={{ color: "#7a887b" }}>Status Transaksi</span>
-                <span className="trx-status-pill">{selectedSale.status || "Tercatat"}</span>
-              </div>
-              {selectedSale.notes && (
-                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8, fontSize: "12px" }}>
-                  <span style={{ color: "#7a887b" }}>Catatan</span>
-                  <span>{selectedSale.notes}</span>
+            {!editingSale ? (
+              <>
+                <div style={{ background: "#f8faf7", border: "1px solid #e7eee5", borderRadius: 8, padding: 16, marginBottom: 16 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8, fontSize: "12px" }}>
+                    <span style={{ color: "#7a887b" }}>Tanggal Transaksi</span>
+                    <strong>{getSaleDate(selectedSale) || "—"}</strong>
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8, fontSize: "12px" }}>
+                    <span style={{ color: "#7a887b" }}>Keterangan / Pelanggan</span>
+                    <strong>{selectedSale.customer_name || "Pendapatan jamu"}</strong>
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8, fontSize: "12px" }}>
+                    <span style={{ color: "#7a887b" }}>Metode Pembayaran</span>
+                    <span className="trx-status-pill">{selectedSale.payment_method}</span>
+                  </div>
+                  <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8, fontSize: "12px" }}>
+                    <span style={{ color: "#7a887b" }}>Status Transaksi</span>
+                    <span className="trx-status-pill">{selectedSale.status || "Tercatat"}</span>
+                  </div>
+                  {selectedSale.notes && (
+                    <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8, fontSize: "12px" }}>
+                      <span style={{ color: "#7a887b" }}>Catatan</span>
+                      <span>{selectedSale.notes}</span>
+                    </div>
+                  )}
+                  <div style={{ display: "flex", justifyContent: "space-between", marginTop: 12, paddingTop: 10, borderTop: "1px solid #e1e9df" }}>
+                    <span style={{ fontSize: "13px", fontWeight: 700, color: "#253628" }}>Total Transaksi</span>
+                    <strong style={{ fontSize: "18px", color: "#255333" }}>{money(selectedSale.total)}</strong>
+                  </div>
                 </div>
-              )}
-              <div style={{ display: "flex", justifyContent: "space-between", marginTop: 12, paddingTop: 10, borderTop: "1px solid #e1e9df" }}>
-                <span style={{ fontSize: "13px", fontWeight: 700, color: "#253628" }}>Total Transaksi</span>
-                <strong style={{ fontSize: "18px", color: "#255333" }}>{money(selectedSale.total)}</strong>
-              </div>
-            </div>
 
-            <div className="modal-actions">
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => setSelectedSale(null)}
+                {confirmDeleteSale && (
+                  <div className="alert alert-error" style={{ marginBottom: 14, justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+                    <span style={{ fontSize: "12px" }}>Hapus permanen transaksi {selectedSale.invoice_no}?</span>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        style={{ padding: "5px 10px", fontSize: "11px" }}
+                        onClick={() => setConfirmDeleteSale(false)}
+                        disabled={saving}
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        style={{ padding: "5px 10px", fontSize: "11px", background: "#b42318", borderColor: "#b42318" }}
+                        disabled={saving}
+                        onClick={async () => {
+                          setSaving(true);
+                          setError("");
+                          try {
+                            await deleteSale(selectedSale.id);
+                            setNotice(`Transaksi ${selectedSale.invoice_no} berhasil dihapus.`);
+                            setSelectedSale(null);
+                            setConfirmDeleteSale(false);
+                            await refresh();
+                          } catch (err) {
+                            setError(err instanceof Error ? err.message : "Gagal menghapus transaksi.");
+                          } finally {
+                            setSaving(false);
+                          }
+                        }}
+                      >
+                        {saving ? "Menghapus…" : "Ya, Hapus"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="modal-actions" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => {
+                        if (isLocked) {
+                          setUnlockCode("");
+                          setUnlockError("Silakan buka mode pemilik terlebih dahulu untuk mengubah transaksi.");
+                          setShowUnlockModal(true);
+                          return;
+                        }
+                        setConfirmDeleteSale(false);
+                        setSaleEditDraft({
+                          tanggal: getSaleDate(selectedSale) || getTodayIsoDate(),
+                          total: String(selectedSale.total || 0),
+                          payment_method: selectedSale.payment_method || "Tunai",
+                          notes: selectedSale.notes || selectedSale.customer_name || "",
+                          status: selectedSale.status || "Tercatat"
+                        });
+                        setEditingSale(true);
+                      }}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ color: "#b42318" }}
+                      onClick={() => {
+                        if (isLocked) {
+                          setUnlockCode("");
+                          setUnlockError("Silakan buka mode pemilik terlebih dahulu untuk menghapus transaksi.");
+                          setShowUnlockModal(true);
+                          return;
+                        }
+                        setConfirmDeleteSale(v => !v);
+                      }}
+                    >
+                      <Trash2 size={14} /> Hapus
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => {
+                      setSelectedSale(null);
+                      setEditingSale(false);
+                      setConfirmDeleteSale(false);
+                    }}
+                  >
+                    Tutup
+                  </button>
+                </div>
+              </>
+            ) : (
+              <form
+                onSubmit={async e => {
+                  e.preventDefault();
+                  const numTotal = Number(saleEditDraft.total);
+                  if (!Number.isFinite(numTotal) || numTotal < 0) {
+                    setError("Nominal total transaksi tidak valid.");
+                    return;
+                  }
+                  setSaving(true);
+                  setError("");
+                  try {
+                    await updateSale({
+                      id: selectedSale.id,
+                      tanggal: saleEditDraft.tanggal,
+                      total: numTotal,
+                      payment_method: saleEditDraft.payment_method,
+                      notes: saleEditDraft.notes.trim(),
+                      customer_name: saleEditDraft.notes.trim() || "Pendapatan jamu",
+                      status: saleEditDraft.status
+                    });
+                    setNotice(`Transaksi ${selectedSale.invoice_no} berhasil diperbarui.`);
+                    setEditingSale(false);
+                    setSelectedSale(null);
+                    await refresh();
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : "Gagal memperbarui transaksi.");
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
               >
-                Tutup
-              </button>
-            </div>
+                <div className="form-grid" style={{ marginBottom: 16 }}>
+                  <label>
+                    Tanggal transaksi
+                    <input
+                      type="date"
+                      required
+                      value={saleEditDraft.tanggal}
+                      onChange={e => setSaleEditDraft(d => ({ ...d, tanggal: e.target.value }))}
+                    />
+                  </label>
+                  <label>
+                    Total (Rp)
+                    <input
+                      type="number"
+                      min="0"
+                      required
+                      value={saleEditDraft.total}
+                      onChange={e => setSaleEditDraft(d => ({ ...d, total: e.target.value }))}
+                    />
+                  </label>
+                  <label>
+                    Metode pembayaran
+                    <select
+                      value={saleEditDraft.payment_method}
+                      onChange={e => setSaleEditDraft(d => ({ ...d, payment_method: e.target.value }))}
+                    >
+                      <option value="Tunai">Tunai</option>
+                      <option value="QRIS">QRIS</option>
+                      <option value="Transfer">Transfer</option>
+                    </select>
+                  </label>
+                  <label>
+                    Status
+                    <select
+                      value={saleEditDraft.status}
+                      onChange={e => setSaleEditDraft(d => ({ ...d, status: e.target.value }))}
+                    >
+                      <option value="Tercatat">Tercatat</option>
+                      <option value="Dibatalkan">Dibatalkan</option>
+                    </select>
+                  </label>
+                  <label className="span-2">
+                    Catatan / Keterangan
+                    <input
+                      type="text"
+                      value={saleEditDraft.notes}
+                      onChange={e => setSaleEditDraft(d => ({ ...d, notes: e.target.value }))}
+                      placeholder="Contoh: Pendapatan jamu"
+                    />
+                  </label>
+                </div>
+
+                <div className="modal-actions">
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setEditingSale(false)}
+                    disabled={saving}
+                  >
+                    Batal
+                  </button>
+                  <button type="submit" className="btn btn-primary" disabled={saving}>
+                    {saving ? "Menyimpan…" : "Simpan Perubahan"}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}
@@ -1623,7 +1842,11 @@ function DashboardView({
       const label = `${dStr}/${mStr}`;
       const dateText = `${dNum} ${monthShorts[mNum - 1]} ${yStr}`;
 
-      const daySales = sales.filter(s => getSaleDate(s) === key && s.status !== "Dibatalkan" && s.status !== "Batal");
+      const daySales = sales.filter(s => {
+        const st = String(s.status || "").trim().toLowerCase();
+        const cancelled = st === "dibatalkan" || st === "batal" || st === "cancelled" || st === "void";
+        return getSaleDate(s) === key && !cancelled;
+      });
       const actualAmt = daySales.reduce((sum, s) => sum + Number(s.total || 0), 0);
       days.push({
         key,
@@ -2368,8 +2591,12 @@ function ReportsView({
   }, [filteredSales, sortField, sortAsc]);
 
   // Statistics dynamically computed from current filtered sales
-  const validSales = filteredSales.filter(s => s.status !== "Dibatalkan");
-  const cancelledSales = filteredSales.filter(s => s.status === "Dibatalkan");
+  const isCancelledReportSale = (s: Sale) => {
+    const st = String(s.status || "").trim().toLowerCase();
+    return st === "dibatalkan" || st === "batal" || st === "cancelled" || st === "void";
+  };
+  const validSales = filteredSales.filter(s => !isCancelledReportSale(s));
+  const cancelledSales = filteredSales.filter(s => isCancelledReportSale(s));
 
   const totalPenjualan = validSales.reduce((sum, s) => sum + Number(s.total || 0), 0);
   const transaksiTercatat = validSales.length;

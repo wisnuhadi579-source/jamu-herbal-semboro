@@ -1,8 +1,10 @@
 export type Product = {
   id: string;
+  urutan?: number;
   name: string;
   sku: string | null;
   code?: string;
+  kode?: string;
   category: string | null;
   unit: string;
   buy_price: number;
@@ -16,12 +18,15 @@ export type Product = {
 
 export type Sale = {
   id: string;
+  urutan?: number;
   invoice_no: string;
   customer_name: string | null;
   total: number;
   payment_method: string;
   notes: string | null;
   status?: string;
+  tanggal?: string;
+  date?: string;
   created_at: string;
 };
 
@@ -36,4 +41,3 @@ export type SaleItem = {
 };
 
 export type ViewName = "dashboard" | "sales" | "inventory" | "history" | "reports" | "settings";
-

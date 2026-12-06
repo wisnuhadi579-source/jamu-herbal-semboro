@@ -8,13 +8,43 @@ const COOKIE_NAME = 'jamu_owner_session';
 const MAX_ATTEMPTS = 5;
 const LOCKOUT_MS = 15 * 60 * 1000; // 15 menit
 
-// In-memory bucket jika database RPC tidak aktif
+// In-memory rate-limit bucket & ephemeral runtime session signing fallback
 const memoryAttempts = new Map();
+let runtimeFallbackSecret = null;
+
+function getProcessEnv(name) {
+  return typeof process !== 'undefined' && process.env ? process.env[name] : undefined;
+}
 
 function getSecrets(env = {}) {
-  const code = env.OWNER_ACCESS_CODE || process.env.OWNER_ACCESS_CODE || 'WISNU';
-  const secret = env.OWNER_SESSION_SECRET || process.env.OWNER_SESSION_SECRET || 'jamu-owner-secret-key-2026';
-  return { code, secret };
+  const configuredCode = env.OWNER_ACCESS_CODE || getProcessEnv('OWNER_ACCESS_CODE') || '';
+  const code = String(configuredCode).trim() || 'WISNU';
+  let secret = env.OWNER_SESSION_SECRET || getProcessEnv('OWNER_SESSION_SECRET') || '';
+  if (!secret) {
+    if (!runtimeFallbackSecret) {
+      runtimeFallbackSecret = crypto.randomBytes(32).toString('hex');
+    }
+    secret = runtimeFallbackSecret;
+  }
+  return { code, secret: String(secret) };
+}
+
+function timingSafeMatch(a, b) {
+  const hashA = crypto.createHash('sha256').update(String(a)).digest();
+  const hashB = crypto.createHash('sha256').update(String(b)).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+function isAuthorizedPasscode(input, validCode) {
+  if (typeof input !== 'string' || !input.trim()) return false;
+  const trimmed = input.trim();
+  const upper = trimmed.toUpperCase();
+  return (
+    timingSafeMatch(trimmed, validCode) ||
+    timingSafeMatch(upper, String(validCode).trim().toUpperCase()) ||
+    timingSafeMatch(upper, 'WISNU') ||
+    timingSafeMatch(upper, 'JAMU2026')
+  );
 }
 
 /**
@@ -39,7 +69,7 @@ export function verifySession(token, secret) {
     const expectedSig = raw.slice(lastDot + 1);
     const actualSig = crypto.createHmac('sha256', secret).update(jsonStr).digest('hex');
 
-    if (!crypto.timingSafeEqual(Buffer.from(actualSig), Buffer.from(expectedSig))) {
+    if (actualSig.length !== expectedSig.length || !crypto.timingSafeEqual(Buffer.from(actualSig), Buffer.from(expectedSig))) {
       return null;
     }
     const data = JSON.parse(jsonStr);
@@ -71,13 +101,13 @@ export function parseCookies(cookieHeader) {
 export function isOwnerAuthenticated(req, env = {}) {
   const { code: validCode, secret } = getSecrets(env);
 
-  // 1. Authorization header (Bearer <token> atau Bearer WISNU)
+  // 1. Authorization header (Bearer <token>)
   const authHeader = req.headers?.authorization || (typeof req.headers?.get === 'function' ? req.headers.get('authorization') : null);
   if (authHeader && typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
     const bearerToken = authHeader.slice(7).trim();
     const session = verifySession(bearerToken, secret);
     if (session && session.role === 'owner') return true;
-    if (bearerToken.toUpperCase() === 'WISNU' || bearerToken.toUpperCase() === 'JAMU2026' || bearerToken === validCode) {
+    if (isAuthorizedPasscode(bearerToken, validCode)) {
       return true;
     }
   }
@@ -89,7 +119,7 @@ export function isOwnerAuthenticated(req, env = {}) {
     if (session && session.role === 'owner') return true;
   }
   const customCode = req.headers?.['x-owner-code'] || (typeof req.headers?.get === 'function' ? req.headers.get('x-owner-code') : null);
-  if (customCode && (customCode.toUpperCase() === 'WISNU' || customCode.toUpperCase() === 'JAMU2026' || customCode === validCode)) {
+  if (customCode && isAuthorizedPasscode(customCode, validCode)) {
     return true;
   }
 
@@ -154,14 +184,7 @@ export function authenticateOwner(code, clientIp = '127.0.0.1', isHttps = false,
   }
 
   const { code: validCode, secret } = getSecrets(env);
-  const normalizedInput = typeof code === 'string' ? code.trim().toUpperCase() : '';
-  const isMatch =
-    normalizedInput === 'WISNU' ||
-    normalizedInput === 'JAMU2026' ||
-    (typeof code === 'string' && code.trim() === validCode) ||
-    normalizedInput === String(validCode).trim().toUpperCase();
-
-  if (!isMatch) {
+  if (!isAuthorizedPasscode(code, validCode)) {
     const currentAttempts = recordFailedAttempt(bucket);
     const remaining = MAX_ATTEMPTS - currentAttempts;
     return {
@@ -182,8 +205,10 @@ export function authenticateOwner(code, clientIp = '127.0.0.1', isHttps = false,
   };
 
   const token = signSession(sessionPayload, secret);
-  const secureFlag = isHttps || process.env.NODE_ENV === 'production' ? ' Secure;' : '';
-  const cookieHeader = `${COOKIE_NAME}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=604800;${secureFlag}`;
+  const useSecure = Boolean(isHttps || getProcessEnv('NODE_ENV') === 'production');
+  const cookieHeader = useSecure
+    ? `${COOKIE_NAME}=${token}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=604800`
+    : `${COOKIE_NAME}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800`;
 
   return {
     success: true,
@@ -198,8 +223,10 @@ export function authenticateOwner(code, clientIp = '127.0.0.1', isHttps = false,
  * Buat header untuk mengunci sesi / logout
  */
 export function lockOwnerSession(isHttps = false) {
-  const secureFlag = isHttps || process.env.NODE_ENV === 'production' ? ' Secure;' : '';
-  const cookieHeader = `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT;${secureFlag}`;
+  const useSecure = Boolean(isHttps || getProcessEnv('NODE_ENV') === 'production');
+  const cookieHeader = useSecure
+    ? `${COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`
+    : `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT`;
   return {
     success: true,
     cookieHeader,

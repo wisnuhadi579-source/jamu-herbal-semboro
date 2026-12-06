@@ -2,8 +2,30 @@
 // server/store-service.js - Koordinasi Penyimpanan & Operasi Toko
 // ============================================================================
 
-import { applyAction, initialSchema1State } from './core.js';
-import { callJamuStorage } from './supabase-db.js';
+import { applyAction, getJakartaTodayIso, initialSchema1State } from './core.js';
+import { callJamuStorage, persistStoreMutation, readStoreFromSupabase } from './supabase-db.js';
+
+function normalizeSaleStatus(status) {
+  const s = String(status || '').trim().toLowerCase();
+  if (s === 'cancelled' || s === 'void' || s === 'batal' || s === 'dibatalkan') {
+    return 'Dibatalkan';
+  }
+  if (s === 'valid' || s === 'tercatat' || !s) {
+    return 'Tercatat';
+  }
+  return status;
+}
+
+function normalizeStockStatus(s, qty, minStock = 2) {
+  const payloadStatus = s.payload?.status;
+  if (payloadStatus && typeof payloadStatus === 'string') {
+    return payloadStatus;
+  }
+  const raw = String(s.status || '').trim().toLowerCase();
+  if (raw === 'safe' || raw === 'stok aman') return 'Stok aman';
+  if (raw === 'low' || raw === 'stok menipis' || raw === 'stok tipis') return 'Stok menipis';
+  return qty <= minStock ? 'Stok menipis' : 'Stok aman';
+}
 
 /**
  * Normalisasi state agar kompatibel dengan schema 1 dan antarmuka pengguna
@@ -11,31 +33,37 @@ import { callJamuStorage } from './supabase-db.js';
 function normalizeState(state) {
   const products = state.products || [];
   const sales = state.sales || state.transactions || [];
-  const stockEntries = state.stockEntries || state.dailyStocks || [];
-  const moves = state.moves || state.stockMutations || [];
+  const stockEntries = state.stockEntries || state.dailyStocks || state.stok_harian || [];
+  const moves = state.moves || state.stockMutations || state.mutasi_stok || [];
+  const todayIso = getJakartaTodayIso();
 
-  // Hitung stok terkini per produk dari stockEntries
+  // Hitung stok terkini per produk dari stockEntries historis (jika produk belum punya stok terbaru)
   const stockMap = {};
+  const statusMap = {};
   const dateMap = {};
   [...stockEntries]
     .sort((a, b) => {
-      const dateA = a.date || a.tanggal || '';
-      const dateB = b.date || b.tanggal || '';
+      const dateA = String(a.date || a.tanggal || '').slice(0, 10);
+      const dateB = String(b.date || b.tanggal || '').slice(0, 10);
       if (dateA !== dateB) return dateA.localeCompare(dateB);
       return (Number(a.urutan) || 0) - (Number(b.urutan) || 0);
     })
     .forEach(s => {
       const pId = s.productId || s.produk_id;
       if (pId) {
-        stockMap[pId] = Number(s.qty !== undefined ? s.qty : (s.jumlah !== undefined ? s.jumlah : s.stock)) || 0;
-        dateMap[pId] = s.date || s.tanggal;
+        const qtyVal = Number(s.qty !== undefined ? s.qty : (s.jumlah !== undefined ? s.jumlah : s.stock)) || 0;
+        stockMap[pId] = qtyVal;
+        statusMap[pId] = normalizeStockStatus(s, qtyVal);
+        dateMap[pId] = String(s.date || s.tanggal || '').slice(0, 10);
       }
     });
 
   const normalizedProducts = products.map(p => {
-    let currentStock = (p.stock !== undefined && p.stock !== null)
+    const hasExplicitStock = p.stock !== undefined && p.stock !== null;
+    const fromPayload = p.payload?.stock;
+    let currentStock = hasExplicitStock
       ? Number(p.stock)
-      : stockMap[p.id];
+      : (fromPayload !== undefined && fromPayload !== null ? Number(fromPayload) : stockMap[p.id]);
     if (currentStock === undefined && stockMap[p.kode] !== undefined) {
       currentStock = stockMap[p.kode];
     }
@@ -43,9 +71,16 @@ function normalizeState(state) {
       currentStock = stockMap[p.code];
     }
     if (currentStock === undefined) {
-      const fromPayload = p.payload?.stock;
-      currentStock = fromPayload !== undefined ? Number(fromPayload) : (Number(p.stock) || 0);
+      currentStock = 0;
     }
+
+    const minStock = Number(p.min_stock ?? p.payload?.min_stock ?? 2);
+    const resolvedStatus =
+      p.status ||
+      p.payload?.status ||
+      statusMap[p.id] ||
+      (currentStock <= minStock ? 'Stok menipis' : 'Stok aman');
+
     return {
       id: p.id,
       urutan: p.urutan || 0,
@@ -59,42 +94,46 @@ function normalizeState(state) {
       price: Number(p.price || p.harga || p.sell_price || 0),
       harga: Number(p.harga || p.price || p.sell_price || 0),
       sell_price: Number(p.sell_price || p.price || p.harga || 0),
-      buy_price: Number(p.buy_price || 0),
+      buy_price: Number(p.buy_price ?? p.payload?.buy_price ?? 0),
       stock: currentStock,
-      min_stock: Number(p.min_stock) || 2,
+      min_stock: minStock,
+      status: resolvedStatus,
       active: p.active !== undefined ? p.active : (p.aktif !== undefined ? p.aktif : true),
       aktif: p.aktif !== undefined ? p.aktif : (p.active !== undefined ? p.active : true),
-      last_updated: dateMap[p.id] || p.last_updated || '26 Okt 2026',
+      last_updated: dateMap[p.id] || p.last_updated || p.payload?.last_updated || todayIso,
       payload: p.payload || {}
     };
   });
 
   const normalizedSales = sales.map(s => {
-    let dateStr = s.tanggal || s.date || '';
+    const rawDate = String(s.tanggal || s.date || '').trim();
+    let dateStr = rawDate.length >= 10 ? rawDate.slice(0, 10) : '';
     const num = s.number || s.nomor || s.invoice_no || '';
-    const match = num.match(/TRX-(\d{4})(\d{2})(\d{2})/);
-    if (match) {
-      dateStr = `${match[1]}-${match[2]}-${match[3]}`;
-    } else if (dateStr.length > 10) {
-      dateStr = dateStr.slice(0, 10);
+    if (!dateStr) {
+      const match = num.match(/TRX-(\d{4})(\d{2})(\d{2})/);
+      if (match) {
+        dateStr = `${match[1]}-${match[2]}-${match[3]}`;
+      }
     }
     const createdAtStr = s.created_at || (s.payload && s.payload.created_at) || undefined;
+    const notesStr = s.notes ?? s.note ?? s.catatan ?? '';
+
     return {
       id: s.id,
       urutan: s.urutan ? Number(s.urutan) : 0,
-      invoice_no: s.number || s.invoice_no || s.nomor || 'TRX',
-      nomor: s.nomor || s.number || s.invoice_no || 'TRX',
-      number: s.number || s.nomor || s.invoice_no || 'TRX',
+      invoice_no: num || 'TRX',
+      nomor: num || 'TRX',
+      number: num || 'TRX',
       total: Number(s.total) || 0,
       date: dateStr,
       tanggal: dateStr,
       created_at: createdAtStr,
-      status: s.status === 'valid' ? 'Tercatat' : s.status,
-      notes: s.note || s.notes || s.catatan || '',
-      catatan: s.catatan || s.note || s.notes || '',
-      customer_name: s.customer_name || s.note || s.catatan || 'Pendapatan jamu',
-      payment_method: s.payment_method || 'Tunai',
-      items: s.items || [],
+      status: normalizeSaleStatus(s.status),
+      notes: notesStr,
+      catatan: notesStr,
+      customer_name: s.customer_name || s.payload?.customer_name || notesStr || 'Pendapatan jamu',
+      payment_method: s.payment_method || s.payload?.payment_method || 'Tunai',
+      items: s.items || s.payload?.items || [],
       payload: s.payload || {}
     };
   });
@@ -107,23 +146,27 @@ function normalizeState(state) {
     const ca = a.created_at || '';
     const cb = b.created_at || '';
     if (ca && cb) {
-      return cb.localeCompare(ca);
+      const cDiff = cb.localeCompare(ca);
+      if (cDiff !== 0) return cDiff;
     }
     return (b.urutan || 0) - (a.urutan || 0);
   });
 
-  const normalizedStocks = stockEntries.map(s => ({
-    id: s.id,
-    urutan: s.urutan || 0,
-    productId: s.productId || s.produk_id,
-    produk_id: s.produk_id || s.productId,
-    date: s.date || s.tanggal,
-    tanggal: s.tanggal || s.date,
-    qty: Number(s.qty !== undefined ? s.qty : s.jumlah) || 0,
-    jumlah: Number(s.jumlah !== undefined ? s.jumlah : s.qty) || 0,
-    status: s.status === 'safe' ? 'Stok aman' : (s.status === 'low' ? 'Stok tipis' : s.status),
-    payload: s.payload || {}
-  }));
+  const normalizedStocks = stockEntries.map(s => {
+    const qtyVal = Number(s.qty !== undefined ? s.qty : s.jumlah) || 0;
+    return {
+      id: s.id,
+      urutan: s.urutan || 0,
+      productId: s.productId || s.produk_id,
+      produk_id: s.produk_id || s.productId,
+      date: String(s.date || s.tanggal || '').slice(0, 10),
+      tanggal: String(s.tanggal || s.date || '').slice(0, 10),
+      qty: qtyVal,
+      jumlah: qtyVal,
+      status: normalizeStockStatus(s, qtyVal),
+      payload: s.payload || {}
+    };
+  });
 
   return {
     schemaVersion: 1,
@@ -143,15 +186,20 @@ function normalizeState(state) {
 }
 
 /**
- * Dapatkan state toko saat ini
+ * Dapatkan state toko saat ini dari Supabase
  */
 export async function getStore(canEdit = false, env = {}) {
-  const result = await callJamuStorage('read', [], env);
+  const result = await readStoreFromSupabase(env);
 
   if (!result || !result.data) {
-    await callJamuStorage('insert', [JSON.stringify(initialSchema1State), 'owner-code'], env);
+    // Hanya inisialisasi metadata awal jika jamu_meta belum ada sama sekali
+    try {
+      await callJamuStorage('insert', [JSON.stringify(initialSchema1State), 'owner-code'], env);
+    } catch {
+      // Abaikan jika RPC belum terpasang pada DB kosong
+    }
     return {
-      state: initialSchema1State,
+      state: normalizeState(initialSchema1State),
       revision: 1,
       canEdit
     };
@@ -161,8 +209,9 @@ export async function getStore(canEdit = false, env = {}) {
   try {
     state = typeof result.data === 'string' ? JSON.parse(result.data) : result.data;
   } catch (err) {
-    console.error('[StoreService] Gagal mem-parse state JSON:', err);
-    state = initialSchema1State;
+    const parseErr = new Error('Data state dari Supabase tidak valid.');
+    parseErr.status = 500;
+    throw parseErr;
   }
 
   const normalized = normalizeState(state);
@@ -175,7 +224,7 @@ export async function getStore(canEdit = false, env = {}) {
 }
 
 /**
- * Update state toko berdasarkan aksi yang valid
+ * Update state toko berdasarkan aksi yang valid secara inkremental & atomik
  * Menolak pembaruan dari viewer (canEdit = false -> 403 Forbidden)
  * Mendeteksi konflik revisi (revision !== expected -> 409 Conflict)
  */
@@ -206,6 +255,7 @@ export async function updateStore({ revision, action, payload, state: directStat
 
   // Terapkan aksi ke state terkini
   let nextState;
+  const resolvedAction = action || 'restore';
   if (action) {
     nextState = applyAction(current.state, action, payload);
   } else if (directState && typeof directState === 'object') {
@@ -216,103 +266,17 @@ export async function updateStore({ revision, action, payload, state: directStat
     throw err;
   }
 
-  // Siapkan schema 1 payload untuk disimpan ke RPC
-  const formattedProducts = (nextState.products || []).map(p => {
-    const stockVal = Number(p.stock !== undefined ? p.stock : 0);
-    return {
-      id: p.id,
-      urutan: p.urutan || 0,
-      code: p.code || p.kode || p.sku || 'JH',
-      kode: p.kode || p.code || p.sku || 'JH',
-      sku: p.sku || p.kode || p.code || 'JH',
-      name: p.name || p.nama || 'Produk',
-      nama: p.nama || p.name || 'Produk',
-      unit: p.unit || p.satuan || 'BOTOL',
-      satuan: p.satuan || p.unit || 'BOTOL',
-      price: Number(p.price || p.harga || p.sell_price || 0),
-      harga: Number(p.harga || p.price || p.sell_price || 0),
-      sell_price: Number(p.sell_price || p.price || p.harga || 0),
-      buy_price: Number(p.buy_price || 0),
-      stock: stockVal,
-      active: p.active !== undefined ? p.active : true,
-      aktif: p.aktif !== undefined ? p.aktif : true,
-      payload: {
-        ...(p.payload || {}),
-        stock: stockVal,
-        buy_price: Number(p.buy_price || 0),
-        min_stock: Number(p.min_stock || 2)
-      }
-    };
+  // Simpan perubahan secara inkremental ke Supabase (tanpa DELETE tanpa WHERE)
+  const persistRes = await persistStoreMutation({
+    action: resolvedAction,
+    payload,
+    currentState: current.state,
+    nextState,
+    expectedRev,
+    env
   });
 
-  const rawStocks = nextState.dailyStocks || nextState.stockEntries || nextState.stok_harian || [];
-  const formattedStocks = rawStocks.map(s => {
-    const qtyVal = Number(s.jumlah !== undefined ? s.jumlah : (s.qty !== undefined ? s.qty : s.stock)) || 0;
-    const prodId = s.produk_id || s.productId;
-    const dateVal = s.tanggal || s.date;
-    return {
-      id: s.id,
-      urutan: s.urutan || 0,
-      produk_id: prodId,
-      productId: prodId,
-      tanggal: dateVal,
-      date: dateVal,
-      jumlah: qtyVal,
-      qty: qtyVal,
-      stock: qtyVal,
-      status: (s.status === 'low' || s.status === 'Stok menipis' || qtyVal <= 2) ? 'low' : 'safe',
-      payload: s.payload || { stock: qtyVal, status: qtyVal > 2 ? 'Stok aman' : 'Stok menipis' }
-    };
-  });
-
-  const formattedSales = (nextState.sales || nextState.transactions || []).map(s => {
-    let dateStr = s.tanggal || s.date || '';
-    if (dateStr.length > 10) {
-      dateStr = dateStr.slice(0, 10);
-    }
-    const item = {
-      id: s.id,
-      number: s.number || s.nomor || s.invoice_no,
-      nomor: s.nomor || s.number || s.invoice_no,
-      date: dateStr,
-      tanggal: dateStr,
-      mode: 'income',
-      total: Number(s.total) || 0,
-      status: s.status === 'Tercatat' ? 'valid' : s.status,
-      note: s.notes || s.catatan || '',
-      catatan: s.catatan || s.notes || '',
-      items: s.items || [],
-      payload: s.payload || {}
-    };
-    if (s.urutan && Number(s.urutan) > 0) {
-      item.urutan = Number(s.urutan);
-    }
-    if (s.created_at) {
-      item.created_at = s.created_at;
-    }
-    return item;
-  });
-
-  const payloadToStore = {
-    schema: 1,
-    products: formattedProducts,
-    sales: formattedSales,
-    transactions: formattedSales,
-    dailyStocks: formattedStocks,
-    stok_harian: formattedStocks,
-    stockEntries: formattedStocks,
-    moves: nextState.moves || nextState.stockMutations || [],
-    settings: nextState.settings || { name: 'Jamu Herbal', zone: 'Asia/Jakarta' }
-  };
-
-  // Simpan ke Supabase RPC jamu_storage (update)
-  const updateRes = await callJamuStorage('update', [
-    JSON.stringify(payloadToStore),
-    'owner-code',
-    expectedRev
-  ], env);
-
-  if (!updateRes || updateRes.changes !== 1) {
+  if (!persistRes || persistRes.changes !== 1) {
     const conflictErr = new Error('Penyimpanan gagal karena terjadi konflik perubahan bersamaan.');
     conflictErr.status = 409;
     throw conflictErr;
@@ -320,7 +284,7 @@ export async function updateStore({ revision, action, payload, state: directStat
 
   return {
     state: normalizeState(nextState),
-    revision: expectedRev + 1,
+    revision: Number(persistRes.revision) || expectedRev + 1,
     canEdit: true
   };
 }

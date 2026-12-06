@@ -5,6 +5,19 @@
 import { authenticateOwner, isOwnerAuthenticated, lockOwnerSession } from './owner-auth.js';
 import { getStore, updateStore } from './store-service.js';
 
+function verifySameOriginForMutation(originHeader, hostHeader, forwardedHostHeader, hasBearerOrCustomHeader) {
+  if (hasBearerOrCustomHeader) return true;
+  if (!originHeader) return true;
+  try {
+    const originHost = new URL(originHeader).host;
+    const expectedHost = (forwardedHostHeader || hostHeader || '').split(',')[0].trim();
+    if (!expectedHost) return true;
+    return originHost === expectedHost;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Handle Node.js IncomingMessage & ServerResponse (Vite dev middleware)
  */
@@ -14,7 +27,6 @@ export async function handleNodeApi(req, res, env = {}) {
   const isHttps = req.headers['x-forwarded-proto'] === 'https' || Boolean(req.connection?.encrypted);
   const clientIp = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket?.remoteAddress || '127.0.0.1';
 
-  // Helper untuk membaca request body JSON
   async function readJsonBody() {
     return new Promise((resolve, reject) => {
       let body = '';
@@ -23,15 +35,16 @@ export async function handleNodeApi(req, res, env = {}) {
         if (!body) return resolve({});
         try {
           resolve(JSON.parse(body));
-        } catch (e) {
-          reject(new Error('Format JSON tidak valid.'));
+        } catch {
+          const err = new Error('Format JSON tidak valid.');
+          err.status = 400;
+          reject(err);
         }
       });
       req.on('error', reject);
     });
   }
 
-  // Helper untuk mengirim JSON response
   function sendJson(status, data, extraHeaders = {}) {
     res.writeHead(status, {
       'Content-Type': 'application/json',
@@ -43,20 +56,21 @@ export async function handleNodeApi(req, res, env = {}) {
   const canEdit = isOwnerAuthenticated(req, env);
 
   try {
-    // 1. GET /api/store
     if (pathname === '/api/store' && req.method === 'GET') {
       const result = await getStore(canEdit, env);
       return sendJson(200, result);
     }
 
-    // 2. POST /api/store
     if (pathname === '/api/store' && req.method === 'POST') {
+      const hasTokenHeader = Boolean(req.headers?.authorization || req.headers?.['x-owner-token']);
+      if (!verifySameOriginForMutation(req.headers?.origin, req.headers?.host, req.headers?.['x-forwarded-host'], hasTokenHeader)) {
+        return sendJson(403, { error: 'Origin tidak diizinkan.' });
+      }
       const body = await readJsonBody();
       const result = await updateStore(body, canEdit, env);
       return sendJson(200, result);
     }
 
-    // 3. POST or DELETE /api/owner
     if (pathname === '/api/owner' && (req.method === 'POST' || req.method === 'DELETE')) {
       const body = req.method === 'DELETE' ? { action: 'logout' } : await readJsonBody();
 
@@ -77,7 +91,6 @@ export async function handleNodeApi(req, res, env = {}) {
       });
     }
 
-    // Not Found
     return sendJson(404, { error: `Endpoint tidak ditemukan: ${pathname}` });
   } catch (err) {
     const status = err.status || 500;
@@ -109,7 +122,6 @@ export async function handleFetchApi(request, env = {}) {
   const canEdit = isOwnerAuthenticated(reqWrapper, env);
 
   try {
-    // 1. GET /api/store
     if (pathname === '/api/store' && request.method === 'GET') {
       const result = await getStore(canEdit, env);
       return new Response(JSON.stringify(result), {
@@ -118,8 +130,20 @@ export async function handleFetchApi(request, env = {}) {
       });
     }
 
-    // 2. POST /api/store
     if (pathname === '/api/store' && request.method === 'POST') {
+      const hasTokenHeader = Boolean(request.headers.get('authorization') || request.headers.get('x-owner-token'));
+      if (!verifySameOriginForMutation(
+        request.headers.get('origin'),
+        request.headers.get('host'),
+        request.headers.get('x-forwarded-host'),
+        hasTokenHeader
+      )) {
+        return new Response(JSON.stringify({ error: 'Origin tidak diizinkan.' }), {
+          status: 403,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+
       const body = await request.json().catch(() => ({}));
       const result = await updateStore(body, canEdit, env);
       return new Response(JSON.stringify(result), {
@@ -128,7 +152,6 @@ export async function handleFetchApi(request, env = {}) {
       });
     }
 
-    // 3. POST or DELETE /api/owner
     if (pathname === '/api/owner' && (request.method === 'POST' || request.method === 'DELETE')) {
       const body = request.method === 'DELETE' ? { action: 'logout' } : await request.json().catch(() => ({}));
 

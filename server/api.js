@@ -47,7 +47,9 @@ export async function handleNodeApi(req, res, env = {}) {
 
   function sendJson(status, data, extraHeaders = {}) {
     res.writeHead(status, {
-      'Content-Type': 'application/json',
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store, no-cache, must-revalidate',
+      'Pragma': 'no-cache',
       ...extraHeaders
     });
     res.end(JSON.stringify(data));
@@ -121,13 +123,22 @@ export async function handleFetchApi(request, env = {}) {
 
   const canEdit = isOwnerAuthenticated(reqWrapper, env);
 
+  function jsonResponse(status, data, extraHeaders = {}) {
+    return new Response(JSON.stringify(data), {
+      status,
+      headers: {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
+        'Pragma': 'no-cache',
+        ...extraHeaders
+      }
+    });
+  }
+
   try {
     if (pathname === '/api/store' && request.method === 'GET') {
       const result = await getStore(canEdit, env);
-      return new Response(JSON.stringify(result), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' }
-      });
+      return jsonResponse(200, result);
     }
 
     if (pathname === '/api/store' && request.method === 'POST') {
@@ -138,18 +149,12 @@ export async function handleFetchApi(request, env = {}) {
         request.headers.get('x-forwarded-host'),
         hasTokenHeader
       )) {
-        return new Response(JSON.stringify({ error: 'Origin tidak diizinkan.' }), {
-          status: 403,
-          headers: { 'Content-Type': 'application/json' }
-        });
+        return jsonResponse(403, { error: 'Origin tidak diizinkan.' });
       }
 
       const body = await request.json().catch(() => ({}));
       const result = await updateStore(body, canEdit, env);
-      return new Response(JSON.stringify(result), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' }
-      });
+      return jsonResponse(200, result);
     }
 
     if (pathname === '/api/owner' && (request.method === 'POST' || request.method === 'DELETE')) {
@@ -157,44 +162,27 @@ export async function handleFetchApi(request, env = {}) {
 
       if (body.action === 'logout' || body.action === 'lock') {
         const lockRes = lockOwnerSession(isHttps);
-        return new Response(JSON.stringify({ success: true, canEdit: false }), {
-          status: 200,
-          headers: {
-            'Content-Type': 'application/json',
-            'Set-Cookie': lockRes.cookieHeader
-          }
+        return jsonResponse(200, { success: true, canEdit: false }, {
+          'Set-Cookie': lockRes.cookieHeader
         });
       }
 
       const authRes = authenticateOwner(body.code, clientIp, isHttps, env);
       if (!authRes.success) {
-        return new Response(JSON.stringify({ error: authRes.error, canEdit: false }), {
-          status: authRes.status || 401,
-          headers: { 'Content-Type': 'application/json' }
-        });
+        return jsonResponse(authRes.status || 401, { error: authRes.error, canEdit: false });
       }
 
-      return new Response(JSON.stringify({ success: true, canEdit: true, token: authRes.token }), {
-        status: 200,
-        headers: {
-          'Content-Type': 'application/json',
-          'Set-Cookie': authRes.cookieHeader
-        }
+      return jsonResponse(200, { success: true, canEdit: true, token: authRes.token }, {
+        'Set-Cookie': authRes.cookieHeader
       });
     }
 
-    return new Response(JSON.stringify({ error: `Endpoint tidak ditemukan: ${pathname}` }), {
-      status: 404,
-      headers: { 'Content-Type': 'application/json' }
-    });
+    return jsonResponse(404, { error: `Endpoint tidak ditemukan: ${pathname}` });
   } catch (err) {
     const status = err.status || 500;
-    return new Response(JSON.stringify({
+    return jsonResponse(status, {
       error: err.message || 'Terjadi kesalahan server.',
       currentRevision: err.currentRevision
-    }), {
-      status,
-      headers: { 'Content-Type': 'application/json' }
     });
   }
 }

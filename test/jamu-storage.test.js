@@ -229,3 +229,69 @@ test('6. Otorisasi Pemilik: Login Kode, Session Cookie HttpOnly, dan Logout', ()
   const logout = lockOwnerSession(true);
   assert.ok(logout.cookieHeader.includes('Max-Age=0'), 'Logout harus menghapus cookie');
 });
+
+test('7. Kompatibilitas Cloudflare Pages Functions: handleFetchApi, Cache-Control, dan Tanpa node:crypto', async () => {
+  const authSrc = fs.readFileSync(path.resolve('server/owner-auth.js'), 'utf8');
+  assert.doesNotMatch(authSrc, /node:crypto|Buffer\.from/, 'server/owner-auth.js tidak boleh bergantung pada node:crypto atau Buffer');
+
+  const { handleFetchApi } = await import('../server/api.js');
+  const { onRequest } = await import('../functions/api/[[path]].js');
+  assert.equal(typeof onRequest, 'function', 'Cloudflare Pages onRequest handler harus tersedia');
+
+  resetLocalMemory();
+  const cfEnv = {
+    USE_MEMORY_STORE: 'true',
+    OWNER_ACCESS_CODE: 'WISNU',
+    SUPABASE_SERVICE_ROLE_KEY: 'dummy-deterministic-seed'
+  };
+
+  // 1. GET /api/store mengembalikan JSON & Cache-Control: no-store
+  const storeRes = await onRequest({
+    request: new Request('https://jamu-herbal-semboro.pages.dev/api/store', { method: 'GET' }),
+    env: cfEnv
+  });
+  assert.equal(storeRes.status, 200);
+  assert.match(storeRes.headers.get('content-type') || '', /application\/json/i);
+  assert.match(storeRes.headers.get('cache-control') || '', /no-store/i);
+  const storeBody = await storeRes.json();
+  assert.equal(storeBody.canEdit, false);
+  assert.equal(storeBody.state.products.length, 15);
+
+  // 2. POST /api/owner unlock mengembalikan token & cookie HttpOnly Secure SameSite=None
+  const unlockRes = await handleFetchApi(
+    new Request('https://jamu-herbal-semboro.pages.dev/api/owner', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Origin': 'https://jamu-herbal-semboro.pages.dev', 'Host': 'jamu-herbal-semboro.pages.dev' },
+      body: JSON.stringify({ code: 'WISNU' })
+    }),
+    cfEnv
+  );
+  assert.equal(unlockRes.status, 200);
+  const unlockBody = await unlockRes.json();
+  assert.equal(unlockBody.canEdit, true);
+  assert.ok(unlockBody.token);
+
+  // 3. POST /api/store dengan token Bearer berhasil menyimpan mutasi
+  const writeRes = await handleFetchApi(
+    new Request('https://jamu-herbal-semboro.pages.dev/api/store', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${unlockBody.token}`,
+        'Origin': 'https://jamu-herbal-semboro.pages.dev',
+        'Host': 'jamu-herbal-semboro.pages.dev'
+      },
+      body: JSON.stringify({
+        revision: storeBody.revision,
+        action: 'settings',
+        payload: { storeName: 'Jamu Herbal Semboro' }
+      })
+    }),
+    cfEnv
+  );
+  assert.equal(writeRes.status, 200);
+  const writeBody = await writeRes.json();
+  assert.equal(writeBody.revision, storeBody.revision + 1);
+  assert.equal(writeBody.canEdit, true);
+});
+

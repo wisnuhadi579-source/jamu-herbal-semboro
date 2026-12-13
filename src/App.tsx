@@ -2,11 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle, ArrowUpRight, BarChart3, Calendar, Check, ClipboardList,
   Download, FileText, LayoutDashboard, Lock, Menu,
-  Package, Plus, RefreshCw, RotateCcw, Search, Settings, ShoppingCart,
+  Package, Plus, RefreshCw, RotateCcw, Search, Settings,
   Sprout, Trash2, TrendingUp, Unlock, X
 } from "lucide-react";
 import {
-  createSale, deleteProduct, deleteSale,
+  createSale, deleteSale,
   saveProduct, fetchStore, updateSale,
   recordStocktake, authenticateOwnerApi, logoutOwnerApi,
   isSupabaseConfigured
@@ -125,6 +125,46 @@ function getSaleDate(s: Sale): string {
   return "";
 }
 
+function formatSaleDisplayDate(s: Sale): string {
+  const saleDateStr = getSaleDate(s);
+  if (saleDateStr && /^\d{4}-\d{2}-\d{2}$/.test(saleDateStr)) {
+    const [y, m, d] = saleDateStr.split("-").map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+    if (!Number.isNaN(dt.getTime())) {
+      try {
+        return new Intl.DateTimeFormat("id-ID", {
+          timeZone: "Asia/Jakarta",
+          day: "numeric",
+          month: "short",
+          year: "numeric"
+        }).format(dt);
+      } catch {
+        return saleDateStr;
+      }
+    }
+  }
+  return "—";
+}
+
+function formatSaleTimestamp(s: Sale): string {
+  const raw = s.created_at;
+  if (raw) {
+    const dt = new Date(raw);
+    if (!Number.isNaN(dt.getTime())) {
+      try {
+        return dt.toLocaleString("id-ID", {
+          timeZone: "Asia/Jakarta",
+          dateStyle: "full",
+          timeStyle: "short"
+        });
+      } catch {
+        // fallback below
+      }
+    }
+  }
+  return formatSaleDisplayDate(s);
+}
+
 const PRODUCT_ORDER = [
   "H",
   "KS",
@@ -170,16 +210,16 @@ const nav: { id: ViewName; label: string; icon: typeof LayoutDashboard }[] = [
 
 export default function App() {
   const [view, setView] = useState<ViewName>("dashboard");
-  const [products, setProducts] = useState<Product[]>(demoProducts);
-  const [sales, setSales] = useState<Sale[]>(demoSales);
-  const [loading, setLoading] = useState(false);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [sales, setSales] = useState<Sale[]>([]);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [mobileNav, setMobileNav] = useState(false);
   const [search, setSearch] = useState("");
   const [historyDateFilter, setHistoryDateFilter] = useState("");
   const [showAddSale, setShowAddSale] = useState(false);
-  const [isLocked, setIsLocked] = useState(false);
+  const [isLocked, setIsLocked] = useState(true);
   const [showUnlockModal, setShowUnlockModal] = useState(false);
   const [unlockCode, setUnlockCode] = useState("WISNU");
   const [unlockError, setUnlockError] = useState("");
@@ -242,11 +282,6 @@ export default function App() {
     status: "Tercatat"
   });
 
-  // Cart & POS
-  const [cart, setCart] = useState<{ product_id: string; qty: number; unit_price: number }[]>([]);
-  const [customer, setCustomer] = useState("");
-  const [payment, setPayment] = useState("Tunai");
-  const [saleNotes, setSaleNotes] = useState("");
   const [saving, setSaving] = useState(false);
 
   const refresh = useCallback(async () => {
@@ -269,7 +304,7 @@ export default function App() {
   }, [refresh]);
 
   // Calculations
-  const { monthIso, isoDate: todayIso } = useMemo(() => getJakartaDateParts(currentDate), [currentDate]);
+  const { monthIso } = useMemo(() => getJakartaDateParts(currentDate), [currentDate]);
 
   const isCancelledSale = (s: Sale) => {
     const st = String(s.status || "").trim().toLowerCase();
@@ -294,11 +329,6 @@ export default function App() {
   }, [sales, currentDate]);
 
   const lowStock = products.filter(p => p.stock <= p.min_stock);
-  const filteredProducts = sortProductsByOrder(
-    products.filter(p =>
-      `${p.name} ${p.sku ?? ""} ${p.category ?? ""}`.toLowerCase().includes(search.toLowerCase())
-    )
-  );
   const sortedSales = useMemo(() => {
     return [...sales].sort((a, b) => {
       const da = getSaleDate(a);
@@ -325,7 +355,6 @@ export default function App() {
       return true;
     });
   }, [sortedSales, search, historyDateFilter]);
-  const cartTotal = cart.reduce((sum, item) => sum + item.qty * item.unit_price, 0);
 
   const openNewProduct = () => {
     if (isLocked) {
@@ -390,17 +419,6 @@ export default function App() {
       setError(err instanceof Error ? err.message : "Barang gagal disimpan.");
     } finally {
       setSaving(false);
-    }
-  };
-
-  const removeProduct = async (p: Product) => {
-    if (!window.confirm(`Hapus barang "${p.name}"?`)) return;
-    try {
-      await deleteProduct(p.id);
-      setNotice("Barang berhasil dihapus.");
-      await refresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Barang gagal dihapus.");
     }
   };
 
@@ -525,49 +543,6 @@ export default function App() {
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Gagal menyiapkan varian jamu.");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const addToCart = (p: Product) => {
-    if (p.stock < 1) {
-      setError("Stok barang kosong.");
-      return;
-    }
-    setCart(old => {
-      const found = old.find(x => x.product_id === p.id);
-      if (found) {
-        return old.map(x =>
-          x.product_id === p.id ? { ...x, qty: Math.min(x.qty + 1, p.stock) } : x
-        );
-      }
-      return [...old, { product_id: p.id, qty: 1, unit_price: p.sell_price }];
-    });
-  };
-
-  const submitSale = async () => {
-    if (!cart.length) {
-      setError("Tambahkan barang ke transaksi terlebih dahulu.");
-      return;
-    }
-    setSaving(true);
-    setError("");
-    setNotice("");
-    try {
-      await createSale({
-        customer_name: customer,
-        payment_method: payment,
-        notes: saleNotes,
-        items: cart
-      });
-      setCart([]);
-      setCustomer("");
-      setSaleNotes("");
-      setNotice("Transaksi penjualan berhasil dicatat ke database.");
-      await refresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Transaksi gagal disimpan.");
     } finally {
       setSaving(false);
     }
@@ -847,6 +822,19 @@ export default function App() {
             <div className="alert alert-error">
               <AlertTriangle size={17} />
               <span>{error}</span>
+              <button
+                type="button"
+                onClick={() => void refresh()}
+                style={{
+                  fontSize: "11px",
+                  fontWeight: 700,
+                  textDecoration: "underline",
+                  marginRight: 6,
+                  color: "#a03c31"
+                }}
+              >
+                Coba lagi
+              </button>
               <button onClick={() => setError("")} aria-label="Tutup">
                 <X size={15} />
               </button>
@@ -1157,7 +1145,7 @@ export default function App() {
               <div>
                 <p className="eyebrow">RINCIAN TRANSAKSI</p>
                 <h2>{selectedSale.invoice_no}</h2>
-                <p>{new Date(selectedSale.created_at).toLocaleString("id-ID", { dateStyle: "full", timeStyle: "short" })}</p>
+                <p>{formatSaleTimestamp(selectedSale)}</p>
               </div>
               <button
                 className="icon-btn"
@@ -1928,40 +1916,46 @@ function DashboardView({
         </div>
 
         {/* 15 Stock Cards Grid */}
-        <div className="stock-grid">
-          {sortProductsByOrder(products).map(p => {
-            const isWarning = p.stock <= p.min_stock;
-            const statusText = p.status || (isWarning ? "Stok menipis" : "Stok aman");
-            const statusClass = statusText.toLowerCase().includes("menipis") || isWarning ? "warning" : "safe";
-            return (
-              <div className={`stock-card ${statusClass}`} key={p.id}>
-                <div className="stock-card-top">
-                  <span className="stock-card-code" title={p.name}>
-                    {p.sku || p.name}
-                  </span>
-                  <span className={`stock-status-pill ${statusClass}`}>
-                    {statusText}
-                  </span>
+        {products.length > 0 ? (
+          <div className="stock-grid">
+            {sortProductsByOrder(products).map(p => {
+              const isWarning = p.stock <= p.min_stock;
+              const statusText = p.status || (isWarning ? "Stok menipis" : "Stok aman");
+              const statusClass = statusText.toLowerCase().includes("menipis") || isWarning ? "warning" : "safe";
+              return (
+                <div className={`stock-card ${statusClass}`} key={p.id}>
+                  <div className="stock-card-top">
+                    <span className="stock-card-code" title={p.name}>
+                      {p.sku || p.name}
+                    </span>
+                    <span className={`stock-status-pill ${statusClass}`}>
+                      {statusText}
+                    </span>
+                  </div>
+                  <div className="stock-card-body">
+                    <span className="stock-card-number">{p.stock}</span>
+                    <span className="stock-card-unit">{p.unit}</span>
+                  </div>
+                  <div className="stock-card-foot">
+                    <span className="stock-card-date">
+                      {p.last_updated || todayIso}
+                    </span>
+                    <button
+                      className="stock-card-edit-btn"
+                      onClick={() => onQuickEditStock(p)}
+                    >
+                      Edit ↗
+                    </button>
+                  </div>
                 </div>
-                <div className="stock-card-body">
-                  <span className="stock-card-number">{p.stock}</span>
-                  <span className="stock-card-unit">{p.unit}</span>
-                </div>
-                <div className="stock-card-foot">
-                  <span className="stock-card-date">
-                    {p.last_updated || todayIso}
-                  </span>
-                  <button
-                    className="stock-card-edit-btn"
-                    onClick={() => onQuickEditStock(p)}
-                  >
-                    Edit ↗
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div style={{ textAlign: "center", padding: "24px 16px", color: "#8a968b", fontSize: "12px", background: "#ffffff", border: "1px solid #e4eae2", borderRadius: 12 }}>
+            Belum ada data stok produk yang dimuat.
+          </div>
+        )}
       </section>
 
       {/* 4. Two Columns: Penjualan 7 hari terakhir & Mulai dari sini */}
@@ -2093,37 +2087,41 @@ function DashboardView({
               </tr>
             </thead>
             <tbody>
-              {recentSales.map(s => {
-                const dateText = new Intl.DateTimeFormat("id-ID", {
-                  day: "numeric",
-                  month: "short",
-                  year: "numeric"
-                }).format(new Date(s.created_at));
+              {recentSales.length > 0 ? (
+                recentSales.map(s => {
+                  const dateText = formatSaleDisplayDate(s);
 
-                return (
-                  <tr key={s.id}>
-                    <td className="trx-code-col">
-                      <strong>{s.invoice_no}</strong>
-                      <small>{s.customer_name || "Pendapatan jamu"}</small>
-                    </td>
-                    <td>{dateText}</td>
-                    <td>
-                      <span className="trx-status-pill">{s.status || "Tercatat"}</span>
-                    </td>
-                    <td className="trx-total-cell">
-                      <div className="trx-total-wrap">
-                        <span className="trx-amount">{money(s.total)}</span>
-                        <button
-                          className="trx-detail-btn"
-                          onClick={() => onViewSaleDetail(s)}
-                        >
-                          Detail ↗
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
+                  return (
+                    <tr key={s.id}>
+                      <td className="trx-code-col">
+                        <strong>{s.invoice_no}</strong>
+                        <small>{s.customer_name || "Pendapatan jamu"}</small>
+                      </td>
+                      <td>{dateText}</td>
+                      <td>
+                        <span className="trx-status-pill">{s.status || "Tercatat"}</span>
+                      </td>
+                      <td className="trx-total-cell">
+                        <div className="trx-total-wrap">
+                          <span className="trx-amount">{money(s.total)}</span>
+                          <button
+                            className="trx-detail-btn"
+                            onClick={() => onViewSaleDetail(s)}
+                          >
+                            Detail ↗
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              ) : (
+                <tr>
+                  <td colSpan={4} style={{ textAlign: "center", padding: "24px 16px", color: "#8a968b" }}>
+                    Belum ada transaksi yang tercatat.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
@@ -2166,248 +2164,59 @@ function InventoryView({
         </button>
       </div>
 
-      <div className="inventory-stock-grid">
-        {sortProductsByOrder(products).map(p => {
-          const isWarning = p.stock <= p.min_stock;
-          const statusText = p.status || (isWarning ? "Stok menipis" : "Stok aman");
-          const statusClass = statusText.toLowerCase().includes("menipis") || isWarning ? "warning" : "safe";
-          const displayCode = p.sku || p.code || p.name;
-          const displayDate = p.last_updated || "26 Okt 2026";
+      {products.length > 0 ? (
+        <div className="inventory-stock-grid">
+          {sortProductsByOrder(products).map(p => {
+            const isWarning = p.stock <= p.min_stock;
+            const statusText = p.status || (isWarning ? "Stok menipis" : "Stok aman");
+            const statusClass = statusText.toLowerCase().includes("menipis") || isWarning ? "warning" : "safe";
+            const displayCode = p.sku || p.code || p.name;
+            const displayDate = p.last_updated || getTodayIsoDate();
 
-          return (
-            <div key={p.id} className={`inv-stock-card ${statusClass}`}>
-              <div className="inv-card-header">
-                <span className="inv-card-code" title={p.name}>
-                  {displayCode === "MADU LANANG" ? (
-                    <>
-                      MADU<br />LANANG
-                    </>
-                  ) : (
-                    displayCode
-                  )}
-                </span>
-                <span className={`inv-status-pill ${statusClass}`}>
-                  {statusText}
-                </span>
+            return (
+              <div key={p.id} className={`inv-stock-card ${statusClass}`}>
+                <div className="inv-card-header">
+                  <span className="inv-card-code" title={p.name}>
+                    {displayCode === "MADU LANANG" ? (
+                      <>
+                        MADU<br />LANANG
+                      </>
+                    ) : (
+                      displayCode
+                    )}
+                  </span>
+                  <span className={`inv-status-pill ${statusClass}`}>
+                    {statusText}
+                  </span>
+                </div>
+                <div className="inv-card-body">
+                  <span className="inv-card-qty">{p.stock}</span>
+                  <span className="inv-card-unit">{p.unit}</span>
+                </div>
+                <div className="inv-card-footer">
+                  <span className="inv-card-date">{displayDate}</span>
+                  <button
+                    type="button"
+                    className="inv-edit-link"
+                    onClick={() => onEdit(p)}
+                  >
+                    Edit ↗
+                  </button>
+                </div>
               </div>
-              <div className="inv-card-body">
-                <span className="inv-card-qty">{p.stock}</span>
-                <span className="inv-card-unit">{p.unit}</span>
-              </div>
-              <div className="inv-card-footer">
-                <span className="inv-card-date">{displayDate}</span>
-                <button
-                  type="button"
-                  className="inv-edit-link"
-                  onClick={() => onEdit(p)}
-                >
-                  Edit ↗
-                </button>
-              </div>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div style={{ textAlign: "center", padding: "32px 16px", color: "#8a968b", fontSize: "12px" }}>
+          Belum ada data barang atau stok yang dimuat.
+        </div>
+      )}
     </section>
   );
 }
 
-/* =========================================================================
-   SALES / POS VIEW
-   ========================================================================= */
 
-function SalesView({
-  products,
-  cart,
-  setCart,
-  addToCart,
-  customer,
-  setCustomer,
-  payment,
-  setPayment,
-  notes,
-  setNotes,
-  total,
-  onSubmit,
-  saving
-}: {
-  products: Product[];
-  cart: { product_id: string; qty: number; unit_price: number }[];
-  setCart: React.Dispatch<React.SetStateAction<{ product_id: string; qty: number; unit_price: number }[]>>;
-  addToCart: (p: Product) => void;
-  customer: string;
-  setCustomer: (s: string) => void;
-  payment: string;
-  setPayment: (s: string) => void;
-  notes: string;
-  setNotes: (s: string) => void;
-  total: number;
-  onSubmit: () => void;
-  saving: boolean;
-}) {
-  const [productSearch, setProductSearch] = useState("");
-  const available = products.filter(p =>
-    `${p.name} ${p.sku ?? ""}`.toLowerCase().includes(productSearch.toLowerCase())
-  );
-
-  return (
-    <div className="sales-layout">
-      <section className="panel">
-        <div className="panel-heading">
-          <div>
-            <h2>Pilih barang jamu</h2>
-            <p>Pilih botol / produk untuk ditambahkan ke transaksi</p>
-          </div>
-        </div>
-        <div className="searchbox sales-search">
-          <Search size={16} />
-          <input
-            value={productSearch}
-            onChange={e => setProductSearch(e.target.value)}
-            placeholder="Cari nama atau kode jamu…"
-          />
-        </div>
-        <div className="product-picker">
-          {available.map(p => (
-            <button
-              key={p.id}
-              className="pick-product"
-              onClick={() => addToCart(p)}
-              disabled={p.stock <= 0}
-            >
-              <div className="product-symbol">
-                <Sprout size={16} />
-              </div>
-              <div className="pick-info">
-                <strong>{p.sku || p.name} - {p.name}</strong>
-                <small>{p.stock} {p.unit} tersedia</small>
-                <b>{money(p.sell_price)}</b>
-              </div>
-              <Plus size={16} style={{ color: "#377048" }} />
-            </button>
-          ))}
-        </div>
-      </section>
-
-      <section className="panel checkout-panel">
-        <div className="panel-heading">
-          <div>
-            <h2>Ringkasan transaksi</h2>
-            <p>Periksa pesanan sebelum disimpan</p>
-          </div>
-          <ShoppingCart size={18} style={{ color: "#7a8a7d" }} />
-        </div>
-
-        <div style={{ padding: "0 20px" }}>
-          <label className="field-label" style={{ marginBottom: 12 }}>
-            Keterangan / Nama pembeli (opsional)
-            <input
-              value={customer}
-              onChange={e => setCustomer(e.target.value)}
-              placeholder="Pendapatan jamu"
-            />
-          </label>
-          <label className="field-label" style={{ marginBottom: 12 }}>
-            Metode pembayaran
-            <select value={payment} onChange={e => setPayment(e.target.value)}>
-              <option>Tunai</option>
-              <option>QRIS</option>
-              <option>Transfer</option>
-              <option>Lainnya</option>
-            </select>
-          </label>
-        </div>
-
-        <div className="cart-items">
-          {cart.length ? (
-            cart.map(item => {
-              const p = products.find(x => x.id === item.product_id);
-              if (!p) return null;
-              return (
-                <div className="cart-row" key={item.product_id}>
-                  <div className="cart-name">
-                    <strong>{p.sku || p.name}</strong>
-                    <small>{money(item.unit_price)} / {p.unit}</small>
-                  </div>
-                  <div className="qty-control">
-                    <button
-                      onClick={() =>
-                        setCart(old =>
-                          old.map(x =>
-                            x.product_id === item.product_id
-                              ? { ...x, qty: Math.max(1, x.qty - 1) }
-                              : x
-                          )
-                        )
-                      }
-                    >
-                      −
-                    </button>
-                    <span>{item.qty}</span>
-                    <button
-                      onClick={() =>
-                        setCart(old =>
-                          old.map(x =>
-                            x.product_id === item.product_id
-                              ? { ...x, qty: Math.min(p.stock, x.qty + 1) }
-                              : x
-                          )
-                        )
-                      }
-                      disabled={item.qty >= p.stock}
-                    >
-                      +
-                    </button>
-                  </div>
-                  <strong className="cart-subtotal">
-                    {money(item.qty * item.unit_price)}
-                  </strong>
-                  <button
-                    className="icon-btn"
-                    onClick={() =>
-                      setCart(old => old.filter(x => x.product_id !== item.product_id))
-                    }
-                    aria-label="Hapus"
-                  >
-                    <X size={14} />
-                  </button>
-                </div>
-              );
-            })
-          ) : (
-            <div style={{ textAlign: "center", padding: "24px 0", color: "#8a968b", fontSize: "11px" }}>
-              Keranjang masih kosong. Pilih barang di sebelah kiri.
-            </div>
-          )}
-        </div>
-
-        <div style={{ padding: "0 20px" }}>
-          <label className="field-label" style={{ marginBottom: 14 }}>
-            Catatan
-            <input
-              value={notes}
-              onChange={e => setNotes(e.target.value)}
-              placeholder="Catatan transaksi tambahan"
-            />
-          </label>
-        </div>
-
-        <div className="checkout-total">
-          <span>Total pembayaran</span>
-          <strong>{money(total)}</strong>
-        </div>
-
-        <button
-          className="btn btn-primary checkout-submit"
-          onClick={onSubmit}
-          disabled={saving || !cart.length}
-        >
-          {saving ? "Menyimpan transaksi…" : <>Simpan transaksi</>}
-        </button>
-      </section>
-    </div>
-  );
-}
 
 /* =========================================================================
    HISTORY VIEW
@@ -2470,46 +2279,40 @@ function HistoryView({
             </tr>
           </thead>
           <tbody>
-            {sales.map(s => {
-              const saleDateStr = getSaleDate(s);
-              let dateText = saleDateStr;
-              try {
-                const parts = saleDateStr.split("-");
-                if (parts.length === 3) {
-                  const dt = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
-                  dateText = new Intl.DateTimeFormat("id-ID", {
-                    day: "numeric",
-                    month: "short",
-                    year: "numeric"
-                  }).format(dt);
-                }
-              } catch {
-                dateText = saleDateStr;
-              }
+            {sales.length > 0 ? (
+              sales.map(s => {
+                const dateText = formatSaleDisplayDate(s);
 
-              return (
-                <tr key={s.id}>
-                  <td className="trx-code-col">
-                    <strong>{s.invoice_no}</strong>
-                    <small style={{ display: "block", color: "#8a968b", marginTop: 2, fontSize: "11px" }}>
-                      {s.customer_name || s.notes || "Pendapatan jamu"}
-                    </small>
-                  </td>
-                  <td>{dateText}</td>
-                  <td>
-                    <span className="trx-status-pill">{s.status || "Tercatat"}</span>
-                  </td>
-                  <td className="trx-total-cell">
-                    <div className="trx-total-wrap">
-                      <span className="trx-amount">{money(s.total)}</span>
-                      <button className="trx-detail-btn" onClick={() => onViewDetail(s)}>
-                        Detail ↗
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
+                return (
+                  <tr key={s.id}>
+                    <td className="trx-code-col">
+                      <strong>{s.invoice_no}</strong>
+                      <small style={{ display: "block", color: "#8a968b", marginTop: 2, fontSize: "11px" }}>
+                        {s.customer_name || s.notes || "Pendapatan jamu"}
+                      </small>
+                    </td>
+                    <td>{dateText}</td>
+                    <td>
+                      <span className="trx-status-pill">{s.status || "Tercatat"}</span>
+                    </td>
+                    <td className="trx-total-cell">
+                      <div className="trx-total-wrap">
+                        <span className="trx-amount">{money(s.total)}</span>
+                        <button className="trx-detail-btn" onClick={() => onViewDetail(s)}>
+                          Detail ↗
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
+            ) : (
+              <tr>
+                <td colSpan={4} style={{ textAlign: "center", padding: "30px 20px", color: "#8a968b" }}>
+                  Tidak ada transaksi yang sesuai.
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
@@ -2858,9 +2661,9 @@ function SettingsPageView({
           <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
             <div className={`connection-dot ${configured ? "connected" : ""}`} />
             <div>
-              <strong>{configured ? "Supabase Terhubung" : "Mode Penyimpanan Lokal"}</strong>
+              <strong>{configured ? "Supabase Terhubung" : "Koneksi Database Terputus"}</strong>
               <div style={{ fontSize: "10px", color: "#8a968b" }}>
-                {configured ? "Data disimpan permanen di cloud." : "Data tersimpan di sesi browser untuk demo."}
+                {configured ? "Data disimpan permanen di cloud melalui API server." : "Konfigurasi Supabase di server belum aktif atau gagal dihubungi."}
               </div>
             </div>
           </div>

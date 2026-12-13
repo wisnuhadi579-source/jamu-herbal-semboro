@@ -863,6 +863,7 @@ export default function App() {
               totalMonthRevenue={totalMonthRevenue}
               yesterdayRevenue={yesterdayRevenue}
               currentDate={currentDate}
+              formattedHeaderDate={formattedHeaderDate}
               onNavigate={setView}
               onOpenCatatPenjualan={handleToggleAddSale}
               onQuickEditStock={p => {
@@ -1794,6 +1795,7 @@ function DashboardView({
   totalMonthRevenue,
   yesterdayRevenue,
   currentDate,
+  formattedHeaderDate,
   onNavigate,
   onOpenCatatPenjualan,
   onQuickEditStock,
@@ -1805,6 +1807,7 @@ function DashboardView({
   totalMonthRevenue: number;
   yesterdayRevenue: number;
   currentDate: Date;
+  formattedHeaderDate: string;
   onNavigate: (v: ViewName) => void;
   onOpenCatatPenjualan?: () => void;
   onQuickEditStock: (p: Product) => void;
@@ -1846,6 +1849,15 @@ function DashboardView({
     return days;
   }, [sales, currentDate]);
 
+  const todayRevenue = useMemo(() => {
+    const todaySales = sales.filter(s => {
+      const st = String(s.status || "").trim().toLowerCase();
+      const cancelled = st === "dibatalkan" || st === "batal" || st === "cancelled" || st === "void";
+      return getSaleDate(s) === todayIso && !cancelled;
+    });
+    return todaySales.reduce((acc, s) => acc + Number(s.total || 0), 0);
+  }, [sales, todayIso]);
+
   const total7Days = chartDays.reduce((sum, d) => sum + d.amount, 0);
   const maxBarAmount = Math.max(...chartDays.map(d => d.amount), 500000);
 
@@ -1881,8 +1893,17 @@ function DashboardView({
         </div>
       </section>
 
-      {/* 2. Top Metric Cards (side-by-side) */}
+      {/* 2. Top Metric Cards (3 cards side-by-side) */}
       <section className="metrics-row">
+        <div className="metric-box" onClick={() => onNavigate("history")}>
+          <div className="metric-box-head">
+            <span>Pendapatan hari ini</span>
+            <ArrowUpRight size={14} className="metric-box-arrow" />
+          </div>
+          <div className="metric-box-value">{money(todayRevenue)}</div>
+          <div className="metric-box-sub">{formattedHeaderDate}</div>
+        </div>
+
         <div className="metric-box" onClick={() => onNavigate("reports")}>
           <div className="metric-box-head">
             <span>Total penjualan bulan ini</span>

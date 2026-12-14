@@ -356,3 +356,50 @@ export async function recordStocktake(
 export async function getSaleItems(_saleId: string): Promise<SaleItem[]> {
   return [];
 }
+
+export async function fetchKulakanStore() {
+  const res = await fetch("/api/kulakan", {
+    headers: { ...getAuthHeaders() },
+    credentials: "same-origin"
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data) {
+    throw new Error(data?.error || `Gagal memuat data Kulakan (HTTP ${res.status}).`);
+  }
+  return data;
+}
+
+export async function createKulakanRecord(payload: { id?: string; tanggal: string; items: { kode_produk: string; jumlah: number; harga_satuan?: number }[] }) {
+  const res = await fetch("/api/kulakan", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...getAuthHeaders()
+    },
+    credentials: "same-origin",
+    body: JSON.stringify(payload)
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data) {
+    throw new Error(data?.error || `Gagal menyimpan kulakan (HTTP ${res.status}).`);
+  }
+  return data;
+}
+
+export async function payKulakanRecord(id: string) {
+  const res = await fetch("/api/kulakan/pay", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...getAuthHeaders()
+    },
+    credentials: "same-origin",
+    body: JSON.stringify({ id, action: "pay" })
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data) {
+    throw new Error(data?.error || `Gagal melunasi kulakan (HTTP ${res.status}).`);
+  }
+  return data;
+}
+

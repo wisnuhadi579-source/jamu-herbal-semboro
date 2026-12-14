@@ -4,6 +4,7 @@
 
 import { authenticateOwner, isOwnerAuthenticated, lockOwnerSession } from './owner-auth.js';
 import { getStore, updateStore } from './store-service.js';
+import { getKulakanStore, createKulakan, payKulakan } from './kulakan-service.js';
 
 function verifySameOriginForMutation(originHeader, hostHeader, forwardedHostHeader, hasBearerOrCustomHeader) {
   if (hasBearerOrCustomHeader) return true;
@@ -70,6 +71,26 @@ export async function handleNodeApi(req, res, env = {}) {
       }
       const body = await readJsonBody();
       const result = await updateStore(body, canEdit, env);
+      return sendJson(200, result);
+    }
+
+    if (pathname === '/api/kulakan' && req.method === 'GET') {
+      const result = await getKulakanStore(canEdit, env);
+      return sendJson(200, result);
+    }
+
+    if ((pathname === '/api/kulakan' || pathname === '/api/kulakan/pay') && req.method === 'POST') {
+      const hasTokenHeader = Boolean(req.headers?.authorization || req.headers?.['x-owner-token']);
+      if (!verifySameOriginForMutation(req.headers?.origin, req.headers?.host, req.headers?.['x-forwarded-host'], hasTokenHeader)) {
+        return sendJson(403, { error: 'Origin tidak diizinkan.' });
+      }
+      const body = await readJsonBody();
+      let result;
+      if (pathname === '/api/kulakan/pay' || body.action === 'pay') {
+        result = await payKulakan(body, canEdit, env);
+      } else {
+        result = await createKulakan(body, canEdit, env);
+      }
       return sendJson(200, result);
     }
 
@@ -154,6 +175,32 @@ export async function handleFetchApi(request, env = {}) {
 
       const body = await request.json().catch(() => ({}));
       const result = await updateStore(body, canEdit, env);
+      return jsonResponse(200, result);
+    }
+
+    if (pathname === '/api/kulakan' && request.method === 'GET') {
+      const result = await getKulakanStore(canEdit, env);
+      return jsonResponse(200, result);
+    }
+
+    if ((pathname === '/api/kulakan' || pathname === '/api/kulakan/pay') && request.method === 'POST') {
+      const hasTokenHeader = Boolean(request.headers.get('authorization') || request.headers.get('x-owner-token'));
+      if (!verifySameOriginForMutation(
+        request.headers.get('origin'),
+        request.headers.get('host'),
+        request.headers.get('x-forwarded-host'),
+        hasTokenHeader
+      )) {
+        return jsonResponse(403, { error: 'Origin tidak diizinkan.' });
+      }
+
+      const body = await request.json().catch(() => ({}));
+      let result;
+      if (pathname === '/api/kulakan/pay' || body.action === 'pay') {
+        result = await payKulakan(body, canEdit, env);
+      } else {
+        result = await createKulakan(body, canEdit, env);
+      }
       return jsonResponse(200, result);
     }
 

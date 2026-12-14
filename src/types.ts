@@ -40,4 +40,4 @@ export type SaleItem = {
   subtotal: number;
 };
 
-export type ViewName = "dashboard" | "sales" | "inventory" | "history" | "reports" | "settings";
+export type ViewName = "dashboard" | "sales" | "inventory" | "history" | "reports" | "settings" | "kulakan";

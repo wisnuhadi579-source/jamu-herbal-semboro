@@ -2188,6 +2188,180 @@ tbody tr:hover {
   margin: 0;
 }
 
+/* =========================================================================
+   Kulakan Wisnu Layout & Modal (Matches Master Lock & Daily Stock Design)
+   ========================================================================= */
+.kulakan-modal-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+
+@media (max-width: 680px) {
+  .kulakan-modal-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 460px) {
+  .kulakan-modal-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.kulakan-modal-item {
+  background: #fbfdfa;
+  border: 1px solid #dce7db;
+  border-radius: 8px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+}
+
+.kulakan-modal-item-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.kulakan-modal-item-code {
+  font-size: 13px;
+  font-weight: 800;
+  color: #1a2d1d;
+}
+
+.kulakan-modal-item-price {
+  font-size: 10px;
+  color: #637565;
+  font-weight: 600;
+}
+
+.kulakan-detail-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+@media (max-width: 640px) {
+  .kulakan-detail-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 420px) {
+  .kulakan-detail-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.kulakan-detail-box {
+  background: #fbfdfa;
+  border: 1px solid #dce7db;
+  border-radius: 6px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  color: #1e2f22;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.kulakan-detail-box strong {
+  font-weight: 800;
+  color: #182d1c;
+}
+
+.kulakan-detail-box span {
+  font-weight: 700;
+  color: #275637;
+}
+
+/* Kulakan Summary Cards (2 Columns) */
+.kulakan-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+@media (max-width: 768px) {
+  .kulakan-summary-grid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+}
+
+/* Kulakan Wisnu Compact Table */
+.kulakan-table-container {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.kulakan-compact-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+
+.kulakan-compact-table thead tr {
+  background: #edf5eb; /* Header tabel menggunakan hijau pastel */
+}
+
+.kulakan-compact-table th {
+  padding: 5px 12px;
+  height: 32px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: #27472c;
+  border-top: 1px solid #dce8db;
+  border-bottom: 1.5px solid #d1ded0;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+
+.kulakan-compact-table td {
+  padding: 5px 12px;
+  height: 30px;
+  border-bottom: 1px solid #edf2ec; /* Garis pemisah tipis */
+  color: #384b3b;
+  white-space: nowrap;
+  box-sizing: border-box;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Alternating row yang lembut */
+.kulakan-compact-table tbody tr:nth-child(even) {
+  background: #fbfdfa;
+}
+
+.kulakan-compact-table tbody tr:nth-child(odd) {
+  background: #ffffff;
+}
+
+.kulakan-compact-table tbody tr:hover {
+  background: #f1f8ee;
+}
+
+/* Baris TOTAL dengan background hijau pastel dan font tebal */
+.kulakan-compact-table tfoot tr.kulakan-table-total-row td,
+.kulakan-table-total-row td {
+  background: #e3efe1;
+  font-weight: 800;
+  color: #17371d;
+  border-top: 2px solid #bcd1b9;
+  border-bottom: 1.5px solid #bcd1b9;
+  font-size: 13.5px;
+  height: 34px;
+  padding: 6px 12px;
+}
+
 @media print {
   .sidebar,
   .top-nav,

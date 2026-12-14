@@ -3,13 +3,14 @@ import {
   AlertTriangle, ArrowUpRight, BarChart3, Calendar, Check, ClipboardList,
   Download, FileText, LayoutDashboard, Lock, Menu,
   Package, Plus, RefreshCw, RotateCcw, Search, Settings,
-  Sprout, Trash2, TrendingUp, Unlock, X
+  ShoppingBag, Sprout, Trash2, TrendingUp, Unlock, X
 } from "lucide-react";
 import {
   createSale, deleteSale,
   saveProduct, fetchStore, updateSale,
   recordStocktake, authenticateOwnerApi, logoutOwnerApi,
-  isSupabaseConfigured
+  isSupabaseConfigured,
+  fetchKulakanStore, createKulakanRecord, payKulakanRecord
 } from "./lib/data";
 import type { Product, Sale, ViewName } from "./types";
 
@@ -205,7 +206,8 @@ const nav: { id: ViewName; label: string; icon: typeof LayoutDashboard }[] = [
   { id: "dashboard", label: "Ringkasan", icon: LayoutDashboard },
   { id: "inventory", label: "Barang & stok", icon: Package },
   { id: "history", label: "Riwayat transaksi", icon: ClipboardList },
-  { id: "reports", label: "Laporan", icon: BarChart3 }
+  { id: "reports", label: "Laporan", icon: BarChart3 },
+  { id: "kulakan", label: "Kulakan Wisnu", icon: ShoppingBag }
 ];
 
 export default function App() {
@@ -226,6 +228,7 @@ export default function App() {
   const [unlocking, setUnlocking] = useState(false);
   const [pendingAction, setPendingAction] = useState<"addSale" | "dailyStock" | "quickStock" | null>(null);
   const [pendingProduct, setPendingProduct] = useState<Product | null>(null);
+  const [showKulakanInputModal, setShowKulakanInputModal] = useState(false);
 
   // Modals
   const [showProductForm, setShowProductForm] = useState(false);
@@ -283,15 +286,22 @@ export default function App() {
   });
 
   const [saving, setSaving] = useState(false);
+  const [kulakanList, setKulakanList] = useState<any[]>([]);
+  const [masterKulakanPrices, setMasterKulakanPrices] = useState<any[]>([]);
 
   const refresh = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      const store = await fetchStore();
+      const [store, kulakanRes] = await Promise.all([
+        fetchStore(),
+        fetchKulakanStore().catch(() => ({ kulakan: [], masterPrices: [] }))
+      ]);
       setProducts(sortProductsByOrder(store.products));
       setSales(store.sales);
       setIsLocked(!store.canEdit);
+      setKulakanList(kulakanRes.kulakan || []);
+      setMasterKulakanPrices(kulakanRes.masterPrices || []);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Data gagal dimuat.");
     } finally {
@@ -476,6 +486,17 @@ export default function App() {
       return;
     }
     setShowAddSale(v => !v);
+  };
+
+  const handleOpenKulakanInput = () => {
+    if (isLocked) {
+      setPendingAction("kulakanInput");
+      setUnlockCode("WISNU");
+      setUnlockError("Silakan masukkan kode akses pemilik (WISNU) untuk membuka form input kulakan.");
+      setShowUnlockModal(true);
+      return;
+    }
+    setShowKulakanInputModal(true);
   };
 
   // Save daily batch stock update
@@ -792,6 +813,21 @@ export default function App() {
                 <ArrowUpRight size={14} /> Cetak laporan
               </button>
             </div>
+          ) : view === "kulakan" ? (
+            /* Kulakan Wisnu Header */
+            <div className="page-heading">
+              <div>
+                <p className="eyebrow">CATATAN USAHA</p>
+                <h1>Kulakan Wisnu</h1>
+                <p className="subtitle">Kelola catatan kulakan dan pembayaran.</p>
+              </div>
+              <button
+                className="btn btn-primary"
+                onClick={handleOpenKulakanInput}
+              >
+                <Plus size={16} /> Input kulakan
+              </button>
+            </div>
           ) : (
             <div className="page-heading">
               <div>
@@ -933,6 +969,20 @@ export default function App() {
               products={products}
               sales={sales}
               configured={isSupabaseConfigured}
+            />
+          )}
+
+          {/* VIEW: KULAKAN WISNU */}
+          {view === "kulakan" && (
+            <KulakanWisnuView
+              kulakanList={kulakanList}
+              isLocked={isLocked}
+              onUnlockRequest={handleOpenKulakanInput}
+              onRefresh={refresh}
+              setNotice={setNotice}
+              setError={setError}
+              showInputModal={showKulakanInputModal}
+              setShowInputModal={setShowKulakanInputModal}
             />
           )}
         </section>
@@ -1563,6 +1613,8 @@ export default function App() {
                   } else if (pendingAction === "quickStock" && pendingProduct) {
                     setQuickStockProduct(pendingProduct);
                     setQuickStockVal(pendingProduct.stock);
+                  } else if (pendingAction === "kulakanInput") {
+                    setShowKulakanInputModal(true);
                   }
                   setPendingAction(null);
                   setPendingProduct(null);
@@ -1653,6 +1705,7 @@ function pageDescription(view: ViewName) {
     history: "Temukan kembali transaksi yang pernah dicatat.",
     reports: "Lihat ringkasan usaha dan ekspor data untuk pembukuan.",
     settings: "Status integrasi, ekspor data, dan petunjuk konfigurasi.",
+    kulakan: "Sistem pencatatan kulakan dan pembayaran tagihan independen.",
     dashboard: ""
   })[view];
 }
@@ -2718,6 +2771,588 @@ function SettingsPageView({
           </button>
         </div>
       </section>
+    </div>
+  );
+}
+
+/* =========================================================================
+   KULAKAN WISNU VIEW
+   ========================================================================= */
+
+function KulakanWisnuView({
+  kulakanList,
+  isLocked,
+  onUnlockRequest,
+  onRefresh,
+  setNotice,
+  setError,
+  showInputModal,
+  setShowInputModal
+}: {
+  kulakanList: any[];
+  isLocked: boolean;
+  onUnlockRequest: () => void;
+  onRefresh: () => Promise<void>;
+  setNotice: (msg: string) => void;
+  setError: (msg: string) => void;
+  showInputModal: boolean;
+  setShowInputModal: (v: boolean) => void;
+}) {
+  const PERMANENT_KULAKAN_MASTER = useMemo(() => [
+    { code: "H", price: 31000 },
+    { code: "KS", price: 31000 },
+    { code: "SS", price: 31000 },
+    { code: "SP", price: 28000 },
+    { code: "M", price: 23000 },
+    { code: "K", price: 23000 },
+    { code: "O", price: 23000 },
+    { code: "P", price: 23000 },
+    { code: "B", price: 23000 },
+    { code: "HJ", price: 23000 },
+    { code: "PB", price: 23000 },
+    { code: "PLS", price: 23000 },
+    { code: "DRT", price: 23000 },
+    { code: "KCM", price: 23000 },
+    { code: "ML", price: 90000 }
+  ], []);
+
+  // Form input modal state
+  const [inputTanggal, setInputTanggal] = useState(() => getTodayIsoDate());
+  const [inputQuantities, setInputQuantities] = useState<Record<string, number | "">>({});
+  const [modalError, setModalError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [activeTxId, setActiveTxId] = useState<string>(() => `kul-${Date.now()}-${Math.random().toString(16).substring(2, 8)}`);
+
+  // Detail modal state
+  const [selectedDetail, setSelectedDetail] = useState<any | null>(null);
+
+  // Unpaid transactions (kulakan Lunas tidak dimasukkan ke dalam rekapan)
+  const unpaidTransactions = useMemo(() => {
+    return kulakanList.filter(k => String(k.status || "").toLowerCase() !== "paid");
+  }, [kulakanList]);
+
+  // BAGIAN 2: Data 15 produk untuk tabel rekapan belum dibayar
+  const rekapanRows = useMemo(() => {
+    return PERMANENT_KULAKAN_MASTER.map(p => {
+      let qty = 0;
+      for (const trx of unpaidTransactions) {
+        for (const it of (trx.items || [])) {
+          const c = String(it.kode_produk || it.code || "").trim().toUpperCase();
+          if (c === p.code) {
+            qty += Number(it.jumlah || 0);
+          }
+        }
+      }
+      const subtotal = qty * p.price;
+      return {
+        code: p.code,
+        price: p.price,
+        qty,
+        subtotal
+      };
+    });
+  }, [PERMANENT_KULAKAN_MASTER, unpaidTransactions]);
+
+  const totalRekapanQty = useMemo(() => {
+    return rekapanRows.reduce((sum, r) => sum + r.qty, 0);
+  }, [rekapanRows]);
+
+  const totalRekapanHarga = useMemo(() => {
+    return rekapanRows.reduce((sum, r) => sum + r.subtotal, 0);
+  }, [rekapanRows]);
+
+  // 1. Total kulakan belum dibayar (seluruh tanggal dan bulan, hanya unpaid)
+  const totalKulakanUnpaid = useMemo(() => {
+    return kulakanList
+      .filter(k => String(k.status || "").toLowerCase() !== "paid")
+      .reduce((sum, k) => sum + (Number(k.total_harga) || 0), 0);
+  }, [kulakanList]);
+
+  // 2. Total kulakan bulan ini (Asia/Jakarta, bulan berjalan, transaksi unpaid + paid)
+  const currentMonthIso = useMemo(() => {
+    return getJakartaDateParts(new Date()).monthIso;
+  }, []);
+
+  const totalKulakanBulanIni = useMemo(() => {
+    return kulakanList
+      .filter(k => String(k.tanggal || "").trim().slice(0, 7) === currentMonthIso)
+      .reduce((sum, k) => sum + (Number(k.total_harga) || 0), 0);
+  }, [kulakanList, currentMonthIso]);
+
+  // BAGIAN 3: Seluruh riwayat kulakan diurutkan dari transaksi terbaru
+  const sortedRiwayat = useMemo(() => {
+    return [...kulakanList].sort((a, b) => {
+      const da = String(a.tanggal || "").slice(0, 10);
+      const db = String(b.tanggal || "").slice(0, 10);
+      const diff = db.localeCompare(da);
+      if (diff !== 0) return diff;
+      const ca = String(a.created_at || "");
+      const cb = String(b.created_at || "");
+      return cb.localeCompare(ca);
+    });
+  }, [kulakanList]);
+
+  // Hitung total di dalam modal input kulakan
+  const { inputTotalQty, inputTotalPrice } = useMemo(() => {
+    let qTotal = 0;
+    let pTotal = 0;
+    for (const p of PERMANENT_KULAKAN_MASTER) {
+      const q = Number(inputQuantities[p.code] || 0);
+      if (q > 0) {
+        qTotal += q;
+        pTotal += q * p.price;
+      }
+    }
+    return { inputTotalQty: qTotal, inputTotalPrice: pTotal };
+  }, [PERMANENT_KULAKAN_MASTER, inputQuantities]);
+
+  // Simpan input kulakan dari modal pop-up
+  const handleSubmitInput = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isLocked) {
+      onUnlockRequest();
+      return;
+    }
+
+    const items = PERMANENT_KULAKAN_MASTER
+      .map(p => ({
+        kode_produk: p.code,
+        jumlah: Number(inputQuantities[p.code] || 0),
+        harga_satuan: p.price
+      }))
+      .filter(i => i.jumlah > 0);
+
+    if (items.length === 0) {
+      setModalError("Minimal satu produk harus diisi jumlah botolnya (lebih dari 0).");
+      return;
+    }
+
+    setSaving(true);
+    setModalError("");
+    setError("");
+
+    try {
+      const res = await createKulakanRecord({
+        id: activeTxId,
+        tanggal: inputTanggal,
+        items
+      });
+
+      if (res?.already_exists) {
+        setNotice("Transaksi kulakan ini sudah tercatat sebelumnya.");
+      } else {
+        setNotice("Pencatatan Kulakan Wisnu berhasil disimpan.");
+      }
+
+      // Reset form & generate fresh ID
+      setInputQuantities({});
+      setActiveTxId(`kul-${Date.now()}-${Math.random().toString(16).substring(2, 8)}`);
+      setShowInputModal(false);
+      await onRefresh();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Gagal menyimpan kulakan.";
+      setModalError(msg);
+      setError(msg);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Lunasi tagihan transaksi kulakan
+  const handlePayDetail = async (id: string) => {
+    if (isLocked) {
+      onUnlockRequest();
+      return;
+    }
+
+    setSaving(true);
+    setError("");
+
+    try {
+      const res = await payKulakanRecord(id);
+      if (res?.already_paid) {
+        setNotice("Tagihan kulakan sudah dalam status lunas.");
+      } else {
+        setNotice("Pembayaran kulakan berhasil dilunasi.");
+      }
+      setSelectedDetail(null);
+      await onRefresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Gagal memproses pembayaran.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div style={{ display: "grid", gap: 24 }}>
+      {/* Peringatan Mode Terkunci jika viewer */}
+      {isLocked && (
+        <div className="alert alert-error" style={{ marginBottom: 0, justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <Lock size={16} />
+            <span>Mode pemilik terkunci. Masukkan kode akses pemilik (WISNU) untuk melakukan pencatatan atau pembayaran kulakan.</span>
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary"
+            style={{ padding: "4px 10px", fontSize: "11px" }}
+            onClick={onUnlockRequest}
+          >
+            Buka Mode Pemilik
+          </button>
+        </div>
+      )}
+
+      {/* =========================================================================
+         BAGIAN 2 — DUA KARTU RINGKASAN KEUANGAN
+         ========================================================================= */}
+      <section className="kulakan-summary-grid">
+        <div className="metric-box" style={{ cursor: "default" }}>
+          <div className="metric-box-head">
+            <span>Total kulakan belum dibayar</span>
+          </div>
+          <div className="metric-box-value" style={{ color: "#255333" }}>
+            {money(totalKulakanUnpaid)}
+          </div>
+          <div className="metric-box-sub">Total tagihan yang belum dilunasi</div>
+        </div>
+
+        <div className="metric-box" style={{ cursor: "default" }}>
+          <div className="metric-box-head">
+            <span>Total kulakan bulan ini</span>
+          </div>
+          <div className="metric-box-value">
+            {money(totalKulakanBulanIni)}
+          </div>
+          <div className="metric-box-sub">Periode awal hingga akhir bulan berjalan.</div>
+        </div>
+      </section>
+
+      {/* =========================================================================
+         BAGIAN 3 — TABEL REKAPAN KULAKAN YANG BELUM DIBAYAR (COMPACT)
+         ========================================================================= */}
+      <section className="panel">
+        <div className="panel-heading">
+          <div>
+            <h2>Rekapan kulakan yang belum dibayar</h2>
+            <p>Total tagihan kulakan yang belum dilunasi dari seluruh transaksi</p>
+          </div>
+        </div>
+        <div className="table-wrap kulakan-table-container">
+          <table className="kulakan-compact-table">
+            <thead>
+              <tr>
+                <th style={{ width: "20%", textAlign: "left" }}>PRODUK</th>
+                <th style={{ width: "25%", textAlign: "right" }}>HARGA</th>
+                <th style={{ width: "20%", textAlign: "center" }}>JUMLAH</th>
+                <th style={{ width: "35%", textAlign: "right" }}>TOTAL HARGA</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rekapanRows.map(item => (
+                <tr key={item.code}>
+                  <td style={{ textAlign: "left" }}><strong>{item.code}</strong></td>
+                  <td style={{ textAlign: "right" }}>{money(item.price)}</td>
+                  <td style={{ textAlign: "center" }}>{item.qty}</td>
+                  <td style={{ textAlign: "right", fontWeight: 700, color: item.subtotal > 0 ? "#255333" : "inherit" }}>
+                    {money(item.subtotal)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr className="kulakan-table-total-row">
+                <td style={{ textAlign: "left" }}><strong>TOTAL</strong></td>
+                <td style={{ textAlign: "right" }}>—</td>
+                <td style={{ textAlign: "center" }}><strong>{totalRekapanQty}</strong></td>
+                <td style={{ textAlign: "right" }}><strong>{money(totalRekapanHarga)}</strong></td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </section>
+
+      {/* =========================================================================
+         BAGIAN 4 — TABEL RIWAYAT KULAKAN (COMPACT)
+         ========================================================================= */}
+      <section className="panel">
+        <div className="panel-heading">
+          <div>
+            <h2>Riwayat kulakan</h2>
+            <p>Catatan seluruh transaksi pembelian kulakan</p>
+          </div>
+        </div>
+        <div className="table-wrap kulakan-table-container">
+          <table className="kulakan-compact-table">
+            <thead>
+              <tr>
+                <th style={{ width: "22%", textAlign: "left" }}>TANGGAL</th>
+                <th style={{ width: "18%", textAlign: "center" }}>JUMLAH</th>
+                <th style={{ width: "26%", textAlign: "right" }}>TOTAL</th>
+                <th style={{ width: "20%", textAlign: "center" }}>STATUS</th>
+                <th style={{ width: "14%", textAlign: "right" }}>DETAIL</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sortedRiwayat.length > 0 ? (
+                sortedRiwayat.map(k => {
+                  const isPaid = String(k.status || "").toLowerCase() === "paid";
+                  return (
+                    <tr key={k.id}>
+                      <td style={{ textAlign: "left" }}><strong>{k.tanggal}</strong></td>
+                      <td style={{ textAlign: "center" }}>{k.total_jumlah || 0} botol</td>
+                      <td style={{ textAlign: "right" }}><strong style={{ color: "#255333" }}>{money(k.total_harga || 0)}</strong></td>
+                      <td style={{ textAlign: "center" }}>
+                        <span
+                          className="trx-status-pill"
+                          style={isPaid ? { background: "#eef7f0", color: "#2b7344" } : { background: "#fef3c7", color: "#b45309" }}
+                        >
+                          {isPaid ? "Lunas" : "Belum bayar"}
+                        </span>
+                      </td>
+                      <td style={{ textAlign: "right" }}>
+                        <button
+                          type="button"
+                          className="trx-detail-btn"
+                          onClick={() => setSelectedDetail(k)}
+                        >
+                          Detail ↗
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
+              ) : (
+                <tr>
+                  <td colSpan={5} style={{ textAlign: "center", padding: "24px 16px", color: "#8a968b" }}>
+                    Belum ada riwayat kulakan yang dicatat.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* =========================================================================
+         MODAL: INPUT KULAKAN (POP-UP)
+         ========================================================================= */}
+      {showInputModal && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={e => {
+            if (e.target === e.currentTarget && !saving) setShowInputModal(false);
+          }}
+        >
+          <div className="daily-stock-modal" style={{ width: "min(100%, 720px)" }}>
+            <div className="daily-stock-header">
+              <h2>Input kulakan</h2>
+              <button
+                className="icon-btn"
+                onClick={() => setShowInputModal(false)}
+                aria-label="Tutup"
+                disabled={saving}
+              >
+                <X size={17} />
+              </button>
+            </div>
+
+            <div className="daily-stock-body">
+              <div className="field-group" style={{ marginBottom: 14 }}>
+                <label className="field-label">Tanggal kulakan</label>
+                <input
+                  type="date"
+                  className="field-input"
+                  value={inputTanggal}
+                  onChange={e => setInputTanggal(e.target.value)}
+                  style={{ maxWidth: 220 }}
+                  required
+                />
+              </div>
+
+              <p className="daily-stock-instruction">
+                Masukkan jumlah botol setiap produk.
+              </p>
+
+              {modalError && (
+                <div className="alert alert-error" style={{ marginBottom: 14 }}>
+                  <AlertTriangle size={15} />
+                  <span>{modalError}</span>
+                </div>
+              )}
+
+              {/* Grid 3 kolom x 5 baris: H-KS-SS, SP-M-K, O-P-B, HJ-PB-PLS, DRT-KCM-ML */}
+              <div className="kulakan-modal-grid">
+                {PERMANENT_KULAKAN_MASTER.map(p => {
+                  const rawVal = inputQuantities[p.code];
+                  const displayVal = rawVal !== undefined ? rawVal : "";
+                  return (
+                    <div key={p.code} className="kulakan-modal-item">
+                      <div className="kulakan-modal-item-head">
+                        <span className="kulakan-modal-item-code">{p.code}</span>
+                        <span className="kulakan-modal-item-price">{money(p.price)}</span>
+                      </div>
+                      <input
+                        type="number"
+                        min="0"
+                        step="1"
+                        className="daily-stock-item-input"
+                        placeholder="0"
+                        value={displayVal}
+                        onChange={e => {
+                          const v = e.target.value === "" ? "" : Math.max(0, parseInt(e.target.value, 10) || 0);
+                          setInputQuantities(prev => ({ ...prev, [p.code]: v }));
+                        }}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="daily-stock-footer" style={{ justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+              <div style={{ fontSize: "12px", color: "#364d39" }}>
+                <span>Total: <strong>{inputTotalQty} botol</strong></span>
+                <span style={{ margin: "0 8px", color: "#c1cfc1" }}>·</span>
+                <span>Nominal: <strong style={{ color: "#255333", fontSize: "14px" }}>{money(inputTotalPrice)}</strong></span>
+              </div>
+              <div style={{ display: "flex", gap: 10 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setShowInputModal(false)}
+                  disabled={saving}
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={handleSubmitInput}
+                  disabled={saving || inputTotalQty === 0}
+                >
+                  {saving ? "Menyimpan…" : "Simpan kulakan"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+         MODAL: DETAIL KULAKAN (POP-UP)
+         ========================================================================= */}
+      {selectedDetail && (
+        <div
+          className="modal-backdrop"
+          onMouseDown={e => {
+            if (e.target === e.currentTarget && !saving) setSelectedDetail(null);
+          }}
+        >
+          <div className="daily-stock-modal" style={{ width: "min(100%, 640px)" }}>
+            <div className="daily-stock-header">
+              <div>
+                <h2>Detail kulakan</h2>
+                <p style={{ margin: "4px 0 0", fontSize: "11px", color: "#7a8a7c" }}>
+                  ID: {selectedDetail.id}
+                </p>
+              </div>
+              <button
+                className="icon-btn"
+                onClick={() => setSelectedDetail(null)}
+                aria-label="Tutup"
+                disabled={saving}
+              >
+                <X size={17} />
+              </button>
+            </div>
+
+            <div className="daily-stock-body">
+              <div style={{ background: "#f8faf7", border: "1px solid #e2ebe0", borderRadius: 8, padding: "12px 16px", marginBottom: 16 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8, fontSize: "12px" }}>
+                  <span style={{ color: "#647566" }}>Tanggal kulakan:</span>
+                  <strong>{selectedDetail.tanggal}</strong>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: "12px" }}>
+                  <span style={{ color: "#647566" }}>Status pembayaran:</span>
+                  <span
+                    className="trx-status-pill"
+                    style={String(selectedDetail.status).toLowerCase() === "paid" ? { background: "#eef7f0", color: "#2b7344" } : { background: "#fef3c7", color: "#b45309" }}
+                  >
+                    {String(selectedDetail.status).toLowerCase() === "paid" ? "Lunas" : "Belum bayar"}
+                  </span>
+                </div>
+                {String(selectedDetail.status).toLowerCase() === "paid" && selectedDetail.paid_at && (
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 8, paddingTop: 8, borderTop: "1px solid #edf2ec", fontSize: "11px", color: "#778578" }}>
+                    <span>Waktu pembayaran:</span>
+                    <span>{new Date(selectedDetail.paid_at).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })}</span>
+                  </div>
+                )}
+              </div>
+
+              <p style={{ fontSize: "11.5px", fontWeight: 700, color: "#2c3e2e", margin: "0 0 10px" }}>
+                Rincian 15 Produk:
+              </p>
+
+              {/* Grid 3 kolom x 5 baris: H-KS-SS, SP-M-K, O-P-B, HJ-PB-PLS, DRT-KCM-ML */}
+              <div className="kulakan-detail-grid">
+                {PERMANENT_KULAKAN_MASTER.map(p => {
+                  const foundItem = (selectedDetail.items || []).find(
+                    (it: any) => String(it.kode_produk || it.code || "").trim().toUpperCase() === p.code
+                  );
+                  const qty = foundItem ? Number(foundItem.jumlah || 0) : 0;
+                  return (
+                    <div key={p.code} className="kulakan-detail-box">
+                      <strong>{p.code} = {qty}</strong>
+                      <span style={{ fontSize: "10px", color: "#7a8a7c" }}>{money(qty * p.price)}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="daily-stock-footer" style={{ justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
+              <div style={{ fontSize: "12px", color: "#364d39" }}>
+                <span>Total: <strong>{selectedDetail.total_jumlah || 0} botol</strong></span>
+                <span style={{ margin: "0 8px", color: "#c1cfc1" }}>·</span>
+                <span>Nominal: <strong style={{ color: "#255333", fontSize: "14px" }}>{money(selectedDetail.total_harga || 0)}</strong></span>
+              </div>
+              <div style={{ display: "flex", gap: 10 }}>
+                {String(selectedDetail.status).toLowerCase() !== "paid" ? (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => setSelectedDetail(null)}
+                      disabled={saving}
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ background: "#d97706", borderColor: "#d97706" }}
+                      onClick={() => handlePayDetail(selectedDetail.id)}
+                      disabled={saving}
+                    >
+                      {saving ? "Memproses…" : "Bayar sekarang"}
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setSelectedDetail(null)}
+                  >
+                    Tutup
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -278,14 +278,24 @@ test('TEST 06 — MASTER LOCK & INTEGRITY VALIDATION', async () => {
   assert.equal(payRetry.already_paid, true, 'Pembayaran ulang harus terdeteksi already_paid=true');
 });
 
-test('TEST 07 — KEAMANAN & INDEPENDENSI: Validasi Mode Pemilik & Tidak Memengaruhi Penjualan', async () => {
-  // A. Akses tanpa mode pemilik (canEdit = false) harus ditolak
-  await assert.rejects(
-    async () => {
-      await getKulakanStore(false, testEnv);
-    },
-    /Akses ditolak/i
-  );
+test('TEST 07 — KEAMANAN & INDEPENDENSI: Public Read-Only, Validasi Mode Pemilik untuk Tulis & Tidak Memengaruhi Penjualan', async () => {
+  resetLocalKulakanForTest();
+  await createKulakan({
+    id: 'tx-public-read-check',
+    tanggal: '2026-12-13',
+    items: [{ kode_produk: 'H', jumlah: 1, harga_satuan: 31000 }]
+  }, true, testEnv);
+
+  // A. Akses baca tanpa mode pemilik (canEdit = false) DIIZINKAN sebagai read-only
+  const publicStore = await getKulakanStore(false, testEnv);
+  assert.equal(publicStore.success, true);
+  assert.equal(publicStore.canEdit, false);
+  assert.equal(publicStore.kulakan.length, 1);
+  assert.equal(publicStore.kulakan[0].total_harga, 31000);
+  assert.equal(publicStore.masterPrices.length, 15);
+  assert.ok(publicStore.masterPrices.every(m => m.name === m.code), 'Nama produk master harus identik dengan kode');
+
+  // Operasi tulis tanpa mode pemilik tetap DITOLAK (403)
 
   await assert.rejects(
     async () => {
@@ -412,3 +422,191 @@ test('TEST 08 — VALIDATION: SUMMARY CARDS & COMPACT TABLE LOGIC', async () => 
   assert.match(appContent, /Total kulakan belum dibayar/);
   assert.match(appContent, /Total kulakan bulan ini/);
 });
+
+test('TEST 09 — PUBLIC READ-ONLY & ADMIN READ/WRITE API + UI ACCESS CONTROL', async () => {
+  const { handleFetchApi } = await import('../server/api.js');
+  const { onRequest } = await import('../functions/api/[[path]].js');
+
+  resetLocalKulakanForTest();
+  const isolatedOwnerCode = 'TEST-KW-OWNER-789';
+  const apiEnv = {
+    USE_MEMORY_STORE: 'true',
+    OWNER_ACCESS_CODE: isolatedOwnerCode,
+    OWNER_SESSION_SECRET: 'test-kw-session-secret-isolated',
+    SUPABASE_SERVICE_ROLE_KEY: 'test-kw-dummy-service-role-secret'
+  };
+
+  // Seed data awal sebagai admin
+  await createKulakan({
+    id: 'tx-kw-seed-01',
+    tanggal: '2026-12-10',
+    items: [
+      { kode_produk: 'H', jumlah: 2, harga_satuan: 31000 },
+      { kode_produk: 'ML', jumlah: 1, harga_satuan: 90000 }
+    ]
+  }, true, apiEnv);
+
+  // 1-3. User umum (tanpa session) dapat membaca data kulakan lengkap untuk summary, tabel rekapan, riwayat, & detail
+  const publicRes = await onRequest({
+    request: new Request('https://jamu-herbal-semboro.pages.dev/api/kulakan', { method: 'GET' }),
+    env: apiEnv
+  });
+  assert.equal(publicRes.status, 200);
+  const publicBody = await publicRes.json();
+  assert.equal(publicBody.success, true);
+  assert.equal(publicBody.canEdit, false);
+  assert.equal(publicBody.kulakan.length, 1);
+  assert.equal(publicBody.kulakan[0].id, 'tx-kw-seed-01');
+  assert.equal(publicBody.kulakan[0].total_harga, 152000);
+  assert.equal(publicBody.kulakan[0].items.length, 2);
+
+  // 12. Kode akses pemilik & rahasia server TIDAK boleh bocor di response API publik
+  const publicJson = JSON.stringify(publicBody);
+  assert.ok(!publicJson.includes(isolatedOwnerCode));
+  assert.ok(!publicJson.includes(apiEnv.OWNER_SESSION_SECRET));
+  assert.ok(!publicJson.includes(apiEnv.SUPABASE_SERVICE_ROLE_KEY));
+
+  // 4-7. Request API create, pay, update, delete tanpa owner session DITOLAK (403)
+  const unauthHeaders = {
+    'Content-Type': 'application/json',
+    'Origin': 'https://jamu-herbal-semboro.pages.dev',
+    'Host': 'jamu-herbal-semboro.pages.dev'
+  };
+  const unauthCreate = await handleFetchApi(
+    new Request('https://jamu-herbal-semboro.pages.dev/api/kulakan', {
+      method: 'POST',
+      headers: unauthHeaders,
+      body: JSON.stringify({ tanggal: '2026-12-13', items: [{ kode_produk: 'H', jumlah: 1 }] })
+    }),
+    apiEnv
+  );
+  assert.equal(unauthCreate.status, 403);
+
+  const unauthPayEndpoint = await handleFetchApi(
+    new Request('https://jamu-herbal-semboro.pages.dev/api/kulakan/pay', {
+      method: 'POST',
+      headers: unauthHeaders,
+      body: JSON.stringify({ id: 'tx-kw-seed-01', action: 'pay' })
+    }),
+    apiEnv
+  );
+  assert.equal(unauthPayEndpoint.status, 403);
+
+  const unauthPayViaAction = await handleFetchApi(
+    new Request('https://jamu-herbal-semboro.pages.dev/api/kulakan', {
+      method: 'POST',
+      headers: unauthHeaders,
+      body: JSON.stringify({ id: 'tx-kw-seed-01', action: 'pay' })
+    }),
+    apiEnv
+  );
+  assert.equal(unauthPayViaAction.status, 403);
+
+  const unauthPut = await handleFetchApi(
+    new Request('https://jamu-herbal-semboro.pages.dev/api/kulakan', {
+      method: 'PUT',
+      headers: unauthHeaders,
+      body: JSON.stringify({ id: 'tx-kw-seed-01' })
+    }),
+    apiEnv
+  );
+  assert.equal(unauthPut.status, 403);
+
+  const unauthDelete = await handleFetchApi(
+    new Request('https://jamu-herbal-semboro.pages.dev/api/kulakan/tx-kw-seed-01', {
+      method: 'DELETE',
+      headers: unauthHeaders
+    }),
+    apiEnv
+  );
+  assert.equal(unauthDelete.status, 403);
+
+  // 8-9. Admin membuka mode pemilik -> dapat menyimpan kulakan & mencatat pembayaran
+  const loginRes = await handleFetchApi(
+    new Request('https://jamu-herbal-semboro.pages.dev/api/owner', {
+      method: 'POST',
+      headers: unauthHeaders,
+      body: JSON.stringify({ code: isolatedOwnerCode })
+    }),
+    apiEnv
+  );
+  assert.equal(loginRes.status, 200);
+  const loginBody = await loginRes.json();
+  assert.equal(loginBody.canEdit, true);
+  assert.ok(loginBody.token);
+
+  const adminHeaders = {
+    ...unauthHeaders,
+    'Authorization': `Bearer ${loginBody.token}`
+  };
+
+  const adminCreate = await handleFetchApi(
+    new Request('https://jamu-herbal-semboro.pages.dev/api/kulakan', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({
+        id: 'tx-kw-admin-02',
+        tanggal: '2026-12-14',
+        items: [{ kode_produk: 'SP', jumlah: 1, harga_satuan: 28000 }]
+      })
+    }),
+    apiEnv
+  );
+  assert.equal(adminCreate.status, 200);
+  const adminCreateBody = await adminCreate.json();
+  assert.equal(adminCreateBody.total_harga, 28000);
+
+  const adminPay = await handleFetchApi(
+    new Request('https://jamu-herbal-semboro.pages.dev/api/kulakan/pay', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ id: 'tx-kw-seed-01', action: 'pay' })
+    }),
+    apiEnv
+  );
+  assert.equal(adminPay.status, 200);
+  const adminPayBody = await adminPay.json();
+  assert.equal(adminPayBody.status, 'paid');
+
+  // 10-11. Setelah mode pemilik dikunci / refresh tanpa token, data tetap terbaca read-only dan tulis ditolak
+  const logoutRes = await handleFetchApi(
+    new Request('https://jamu-herbal-semboro.pages.dev/api/owner', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ action: 'logout' })
+    }),
+    apiEnv
+  );
+  assert.equal(logoutRes.status, 200);
+  const logoutBody = await logoutRes.json();
+  assert.equal(logoutBody.canEdit, false);
+
+  const afterLockRead = await handleFetchApi(
+    new Request('https://jamu-herbal-semboro.pages.dev/api/kulakan', { method: 'GET' }),
+    apiEnv
+  );
+  assert.equal(afterLockRead.status, 200);
+  const afterLockBody = await afterLockRead.json();
+  assert.equal(afterLockBody.canEdit, false);
+  assert.equal(afterLockBody.kulakan.length, 2, 'Data tetap tampil saat refresh dalam mode terkunci');
+  assert.equal(afterLockBody.kulakan.find(k => k.id === 'tx-kw-seed-01')?.status, 'paid');
+
+  const afterLockWrite = await handleFetchApi(
+    new Request('https://jamu-herbal-semboro.pages.dev/api/kulakan', {
+      method: 'POST',
+      headers: unauthHeaders,
+      body: JSON.stringify({ tanggal: '2026-12-14', items: [{ kode_produk: 'H', jumlah: 1 }] })
+    }),
+    apiEnv
+  );
+  assert.equal(afterLockWrite.status, 403);
+
+  // Verifikasi guard UI di src/App.tsx
+  const appContent = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
+  assert.match(appContent, /\{!isLocked && \(\s*<button[\s\S]*?Input kulakan/);
+  assert.match(appContent, /\{!isLocked && showInputModal && \(/);
+  assert.match(appContent, /\{!isLocked && String\(selectedDetail\.status\)\.toLowerCase\(\) !== "paid" \?/);
+  assert.match(appContent, /Mode lihat saja\. Buka mode pemilik untuk mengelola data\./);
+  assert.doesNotMatch(appContent, /Mode pemilik terkunci\. Silakan buka mode pemilik untuk melakukan pencatatan atau pembayaran kulakan\./);
+});
+

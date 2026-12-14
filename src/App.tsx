@@ -718,6 +718,7 @@ export default function App() {
                   try {
                     await logoutOwnerApi();
                     setIsLocked(true);
+                    setShowKulakanInputModal(false);
                     setNotice("Mode pemilik berhasil dikunci.");
                     await refresh();
                   } catch (err) {
@@ -825,12 +826,14 @@ export default function App() {
                 <h1>Kulakan Wisnu</h1>
                 <p className="subtitle">Kelola catatan kulakan dan pembayaran.</p>
               </div>
-              <button
-                className="btn btn-primary"
-                onClick={handleOpenKulakanInput}
-              >
-                <Plus size={16} /> Input kulakan
-              </button>
+              {!isLocked && (
+                <button
+                  className="btn btn-primary"
+                  onClick={handleOpenKulakanInput}
+                >
+                  <Plus size={16} /> Input kulakan
+                </button>
+              )}
             </div>
           ) : (
             <div className="page-heading">
@@ -2840,6 +2843,14 @@ function KulakanWisnuView({
   // Detail modal state
   const [selectedDetail, setSelectedDetail] = useState<any | null>(null);
 
+  // Ketika mode pemilik dikunci, langsung tutup dan nonaktifkan modal input pengelolaan
+  useEffect(() => {
+    if (isLocked) {
+      setShowInputModal(false);
+      setModalError("");
+    }
+  }, [isLocked, setShowInputModal]);
+
   // Unpaid transactions (kulakan Lunas tidak dimasukkan ke dalam rekapan)
   const unpaidTransactions = useMemo(() => {
     return kulakanList.filter(k => String(k.status || "").toLowerCase() !== "paid");
@@ -3000,21 +3011,23 @@ function KulakanWisnuView({
 
   return (
     <div style={{ display: "grid", gap: 24 }}>
-      {/* Peringatan Mode Terkunci jika viewer */}
+      {/* Keterangan netral mode lihat saja saat mode pemilik terkunci */}
       {isLocked && (
-        <div className="alert alert-error" style={{ marginBottom: 0, justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-            <Lock size={16} />
-            <span>Mode pemilik terkunci. Silakan buka mode pemilik untuk melakukan pencatatan atau pembayaran kulakan.</span>
-          </div>
-          <button
-            type="button"
-            className="btn btn-primary"
-            style={{ padding: "4px 10px", fontSize: "11px" }}
-            onClick={onUnlockRequest}
-          >
-            Buka Mode Pemilik
-          </button>
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            fontSize: "12px",
+            color: "#647566",
+            background: "#f8faf7",
+            border: "1px solid #e2ebe0",
+            borderRadius: 8,
+            padding: "8px 12px"
+          }}
+        >
+          <Lock size={14} />
+          <span>Mode lihat saja. Buka mode pemilik untuk mengelola data.</span>
         </div>
       )}
 
@@ -3150,9 +3163,9 @@ function KulakanWisnuView({
       </section>
 
       {/* =========================================================================
-         MODAL: INPUT KULAKAN (POP-UP)
+         MODAL: INPUT KULAKAN (POP-UP, HANYA MODE PEMILIK)
          ========================================================================= */}
-      {showInputModal && (
+      {!isLocked && showInputModal && (
         <div
           className="modal-backdrop"
           onMouseDown={e => {
@@ -3333,7 +3346,7 @@ function KulakanWisnuView({
                 <span>Nominal: <strong style={{ color: "#255333", fontSize: "14px" }}>{money(selectedDetail.total_harga || 0)}</strong></span>
               </div>
               <div style={{ display: "flex", gap: 10 }}>
-                {String(selectedDetail.status).toLowerCase() !== "paid" ? (
+                {!isLocked && String(selectedDetail.status).toLowerCase() !== "paid" ? (
                   <>
                     <button
                       type="button"

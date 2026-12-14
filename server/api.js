@@ -79,19 +79,24 @@ export async function handleNodeApi(req, res, env = {}) {
       return sendJson(200, result);
     }
 
-    if ((pathname === '/api/kulakan' || pathname === '/api/kulakan/pay') && req.method === 'POST') {
-      const hasTokenHeader = Boolean(req.headers?.authorization || req.headers?.['x-owner-token']);
-      if (!verifySameOriginForMutation(req.headers?.origin, req.headers?.host, req.headers?.['x-forwarded-host'], hasTokenHeader)) {
-        return sendJson(403, { error: 'Origin tidak diizinkan.' });
+    if ((pathname === '/api/kulakan' || pathname.startsWith('/api/kulakan/')) && req.method !== 'GET') {
+      if (!canEdit) {
+        return sendJson(403, { error: 'Akses ditolak: hanya pemilik toko yang dapat mengubah data Kulakan Wisnu.' });
       }
-      const body = await readJsonBody();
-      let result;
-      if (pathname === '/api/kulakan/pay' || body.action === 'pay') {
-        result = await payKulakan(body, canEdit, env);
-      } else {
-        result = await createKulakan(body, canEdit, env);
+      if (req.method === 'POST' && (pathname === '/api/kulakan' || pathname === '/api/kulakan/pay')) {
+        const hasTokenHeader = Boolean(req.headers?.authorization || req.headers?.['x-owner-token']);
+        if (!verifySameOriginForMutation(req.headers?.origin, req.headers?.host, req.headers?.['x-forwarded-host'], hasTokenHeader)) {
+          return sendJson(403, { error: 'Origin tidak diizinkan.' });
+        }
+        const body = await readJsonBody();
+        let result;
+        if (pathname === '/api/kulakan/pay' || body.action === 'pay') {
+          result = await payKulakan(body, canEdit, env);
+        } else {
+          result = await createKulakan(body, canEdit, env);
+        }
+        return sendJson(200, result);
       }
-      return sendJson(200, result);
     }
 
     if (pathname === '/api/owner' && (req.method === 'POST' || req.method === 'DELETE')) {
@@ -182,25 +187,30 @@ export async function handleFetchApi(request, env = {}) {
       return jsonResponse(200, result);
     }
 
-    if ((pathname === '/api/kulakan' || pathname === '/api/kulakan/pay') && request.method === 'POST') {
-      const hasTokenHeader = Boolean(request.headers.get('authorization') || request.headers.get('x-owner-token'));
-      if (!verifySameOriginForMutation(
-        request.headers.get('origin'),
-        request.headers.get('host'),
-        request.headers.get('x-forwarded-host'),
-        hasTokenHeader
-      )) {
-        return jsonResponse(403, { error: 'Origin tidak diizinkan.' });
+    if ((pathname === '/api/kulakan' || pathname.startsWith('/api/kulakan/')) && request.method !== 'GET') {
+      if (!canEdit) {
+        return jsonResponse(403, { error: 'Akses ditolak: hanya pemilik toko yang dapat mengubah data Kulakan Wisnu.' });
       }
+      if (request.method === 'POST' && (pathname === '/api/kulakan' || pathname === '/api/kulakan/pay')) {
+        const hasTokenHeader = Boolean(request.headers.get('authorization') || request.headers.get('x-owner-token'));
+        if (!verifySameOriginForMutation(
+          request.headers.get('origin'),
+          request.headers.get('host'),
+          request.headers.get('x-forwarded-host'),
+          hasTokenHeader
+        )) {
+          return jsonResponse(403, { error: 'Origin tidak diizinkan.' });
+        }
 
-      const body = await request.json().catch(() => ({}));
-      let result;
-      if (pathname === '/api/kulakan/pay' || body.action === 'pay') {
-        result = await payKulakan(body, canEdit, env);
-      } else {
-        result = await createKulakan(body, canEdit, env);
+        const body = await request.json().catch(() => ({}));
+        let result;
+        if (pathname === '/api/kulakan/pay' || body.action === 'pay') {
+          result = await payKulakan(body, canEdit, env);
+        } else {
+          result = await createKulakan(body, canEdit, env);
+        }
+        return jsonResponse(200, result);
       }
-      return jsonResponse(200, result);
     }
 
     if (pathname === '/api/owner' && (request.method === 'POST' || request.method === 'DELETE')) {

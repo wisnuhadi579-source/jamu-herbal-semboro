@@ -187,7 +187,7 @@ function getProcessEnv(name) {
 
 function getSecrets(env = {}) {
   const configuredCode = env.OWNER_ACCESS_CODE || getProcessEnv('OWNER_ACCESS_CODE') || '';
-  const code = String(configuredCode).trim() || 'WISNU';
+  const code = String(configuredCode).trim();
 
   let secret = env.OWNER_SESSION_SECRET || getProcessEnv('OWNER_SESSION_SECRET') || '';
   if (!secret) {
@@ -215,15 +215,9 @@ function timingSafeMatch(a, b) {
 }
 
 function isAuthorizedPasscode(input, validCode) {
+  if (typeof validCode !== 'string' || !validCode.trim()) return false;
   if (typeof input !== 'string' || !input.trim()) return false;
-  const trimmed = input.trim();
-  const upper = trimmed.toUpperCase();
-  return (
-    timingSafeMatch(trimmed, validCode) ||
-    timingSafeMatch(upper, String(validCode).trim().toUpperCase()) ||
-    timingSafeMatch(upper, 'WISNU') ||
-    timingSafeMatch(upper, 'JAMU2026')
-  );
+  return timingSafeMatch(input.trim(), validCode.trim());
 }
 
 /**
@@ -284,28 +278,21 @@ export function parseCookies(cookieHeader) {
  * Periksa apakah request memiliki sesi owner yang sah
  */
 export function isOwnerAuthenticated(req, env = {}) {
-  const { code: validCode, secret } = getSecrets(env);
+  const { secret } = getSecrets(env);
 
-  // 1. Authorization header (Bearer <token>)
+  // 1. Authorization header (Bearer <token>) - hanya token sesi HMAC yang sah
   const authHeader = req.headers?.authorization || (typeof req.headers?.get === 'function' ? req.headers.get('authorization') : null);
   if (authHeader && typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
     const bearerToken = authHeader.slice(7).trim();
     const session = verifySession(bearerToken, secret);
     if (session && session.role === 'owner') return true;
-    if (isAuthorizedPasscode(bearerToken, validCode)) {
-      return true;
-    }
   }
 
-  // 2. Custom header (X-Owner-Token atau X-Owner-Code)
+  // 2. Custom header (X-Owner-Token) - hanya token sesi HMAC yang sah
   const customToken = req.headers?.['x-owner-token'] || (typeof req.headers?.get === 'function' ? req.headers.get('x-owner-token') : null);
   if (customToken) {
     const session = verifySession(customToken, secret);
     if (session && session.role === 'owner') return true;
-  }
-  const customCode = req.headers?.['x-owner-code'] || (typeof req.headers?.get === 'function' ? req.headers.get('x-owner-code') : null);
-  if (customCode && isAuthorizedPasscode(customCode, validCode)) {
-    return true;
   }
 
   // 3. Cookie header (jamu_owner_session)
@@ -369,6 +356,14 @@ export function authenticateOwner(code, clientIp = '127.0.0.1', isHttps = false,
   }
 
   const { code: validCode, secret } = getSecrets(env);
+  if (!validCode) {
+    return {
+      success: false,
+      status: 401,
+      error: 'Kode akses tidak valid. Silakan coba kembali.'
+    };
+  }
+
   if (!isAuthorizedPasscode(code, validCode)) {
     const currentAttempts = recordFailedAttempt(bucket);
     const remaining = MAX_ATTEMPTS - currentAttempts;
@@ -376,8 +371,8 @@ export function authenticateOwner(code, clientIp = '127.0.0.1', isHttps = false,
       success: false,
       status: 401,
       error: remaining > 0
-        ? `Kode akses salah. Sisa kesempatan: ${remaining}.`
-        : `Kode akses salah. Terkunci selama 15 menit.`
+        ? 'Kode akses tidak valid. Silakan coba kembali.'
+        : 'Terlalu banyak percobaan gagal. Silakan coba lagi dalam 15 menit.'
     };
   }
 

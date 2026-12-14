@@ -214,7 +214,7 @@ export async function authenticateOwnerApi(code: string): Promise<boolean> {
 
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    throw new Error(data.error || "Kode akses salah.");
+    throw new Error(data.error || "Kode akses tidak valid. Silakan coba kembali.");
   }
 
   const data = await res.json();

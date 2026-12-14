@@ -137,8 +137,7 @@ export async function handleFetchApi(request, env = {}) {
     headers: {
       cookie: request.headers.get('cookie') || '',
       authorization: request.headers.get('authorization') || '',
-      'x-owner-token': request.headers.get('x-owner-token') || '',
-      'x-owner-code': request.headers.get('x-owner-code') || ''
+      'x-owner-token': request.headers.get('x-owner-token') || ''
     }
   };
 

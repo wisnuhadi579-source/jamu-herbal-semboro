@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle, ArrowUpRight, BarChart3, Calendar, Check, ClipboardList,
-  Download, FileText, LayoutDashboard, Lock, Menu,
+  Download, Eye, EyeOff, FileText, LayoutDashboard, Lock, Menu,
   Package, Plus, RefreshCw, RotateCcw, Search, Settings,
   ShoppingBag, Sprout, Trash2, TrendingUp, Unlock, X
 } from "lucide-react";
@@ -223,12 +223,35 @@ export default function App() {
   const [showAddSale, setShowAddSale] = useState(false);
   const [isLocked, setIsLocked] = useState(true);
   const [showUnlockModal, setShowUnlockModal] = useState(false);
-  const [unlockCode, setUnlockCode] = useState("WISNU");
+  const [unlockCode, setUnlockCode] = useState("");
+  const [showUnlockPassword, setShowUnlockPassword] = useState(false);
   const [unlockError, setUnlockError] = useState("");
   const [unlocking, setUnlocking] = useState(false);
-  const [pendingAction, setPendingAction] = useState<"addSale" | "dailyStock" | "quickStock" | null>(null);
+  const [pendingAction, setPendingAction] = useState<"addSale" | "dailyStock" | "quickStock" | "kulakanInput" | null>(null);
   const [pendingProduct, setPendingProduct] = useState<Product | null>(null);
   const [showKulakanInputModal, setShowKulakanInputModal] = useState(false);
+
+  const openUnlockModal = useCallback((
+    action: "addSale" | "dailyStock" | "quickStock" | "kulakanInput" | null = null,
+    product: Product | null = null,
+    message = "Silakan buka mode pemilik untuk melanjutkan."
+  ) => {
+    setPendingAction(action);
+    setPendingProduct(product);
+    setUnlockCode("");
+    setShowUnlockPassword(false);
+    setUnlockError(message);
+    setShowUnlockModal(true);
+  }, []);
+
+  const closeUnlockModal = useCallback(() => {
+    setShowUnlockModal(false);
+    setUnlockCode("");
+    setShowUnlockPassword(false);
+    setUnlockError("");
+    setPendingAction(null);
+    setPendingProduct(null);
+  }, []);
 
   // Modals
   const [showProductForm, setShowProductForm] = useState(false);
@@ -368,9 +391,7 @@ export default function App() {
 
   const openNewProduct = () => {
     if (isLocked) {
-      setUnlockCode("");
-      setUnlockError("Silakan masukkan kode akses pemilik (WISNU) untuk menambah barang.");
-      setShowUnlockModal(true);
+      openUnlockModal(null, null, "Silakan buka mode pemilik untuk melanjutkan.");
       return;
     }
     setEditingProduct(null);
@@ -389,9 +410,7 @@ export default function App() {
 
   const openEditProduct = (p: Product) => {
     if (isLocked) {
-      setUnlockCode("");
-      setUnlockError("Silakan masukkan kode akses pemilik (WISNU) untuk mengubah barang.");
-      setShowUnlockModal(true);
+      openUnlockModal(null, null, "Silakan buka mode pemilik untuk melanjutkan.");
       return;
     }
     setEditingProduct(p);
@@ -459,10 +478,7 @@ export default function App() {
   // Open daily batch stock update
   const handleOpenDailyStock = () => {
     if (isLocked) {
-      setPendingAction("dailyStock");
-      setUnlockCode("WISNU");
-      setUnlockError("Silakan masukkan kode akses pemilik (WISNU) untuk membuka form pengisian stok barang.");
-      setShowUnlockModal(true);
+      openUnlockModal("dailyStock", null, "Silakan buka mode pemilik untuk melanjutkan.");
       return;
     }
     const draft: Record<string, number | ""> = {};
@@ -479,10 +495,7 @@ export default function App() {
 
   const handleToggleAddSale = () => {
     if (isLocked) {
-      setPendingAction("addSale");
-      setUnlockCode("WISNU");
-      setUnlockError("Silakan masukkan kode akses pemilik untuk membuka form pencatatan penjualan.");
-      setShowUnlockModal(true);
+      openUnlockModal("addSale", null, "Silakan buka mode pemilik untuk melanjutkan.");
       return;
     }
     setShowAddSale(v => !v);
@@ -490,10 +503,7 @@ export default function App() {
 
   const handleOpenKulakanInput = () => {
     if (isLocked) {
-      setPendingAction("kulakanInput");
-      setUnlockCode("WISNU");
-      setUnlockError("Silakan masukkan kode akses pemilik (WISNU) untuk membuka form input kulakan.");
-      setShowUnlockModal(true);
+      openUnlockModal("kulakanInput", null, "Silakan buka mode pemilik untuk melanjutkan.");
       return;
     }
     setShowKulakanInputModal(true);
@@ -524,9 +534,7 @@ export default function App() {
 
   const handleSetup14Variants = async () => {
     if (isLocked) {
-      setUnlockCode("");
-      setUnlockError("Silakan masukkan kode akses pemilik (WISNU) untuk menyiapkan varian.");
-      setShowUnlockModal(true);
+      openUnlockModal(null, null, "Silakan buka mode pemilik untuk melanjutkan.");
       return;
     }
     const standardVariants = [
@@ -705,11 +713,7 @@ export default function App() {
               className={`lock-toggle-btn ${isLocked ? "is-locked" : ""}`}
               onClick={async () => {
                 if (isLocked) {
-                  setPendingAction(null);
-                  setPendingProduct(null);
-                  setUnlockCode("WISNU");
-                  setUnlockError("");
-                  setShowUnlockModal(true);
+                  openUnlockModal(null, null, "");
                 } else {
                   try {
                     await logoutOwnerApi();
@@ -721,7 +725,7 @@ export default function App() {
                   }
                 }
               }}
-              title={isLocked ? "Buka mode pemilik (kode: WISNU)" : "Kunci mode pemilik"}
+              title={isLocked ? "Buka mode pemilik" : "Kunci mode pemilik"}
             >
               {isLocked ? <Unlock size={13} /> : <Lock size={13} />}
               <span>{isLocked ? "Buka" : "Kunci"}</span>
@@ -904,9 +908,7 @@ export default function App() {
               onOpenCatatPenjualan={handleToggleAddSale}
               onQuickEditStock={p => {
                 if (isLocked) {
-                  setUnlockCode("");
-                  setUnlockError("Silakan masukkan kode akses pemilik (WISNU) untuk mengubah stok barang.");
-                  setShowUnlockModal(true);
+                  openUnlockModal("quickStock", p, "Silakan buka mode pemilik untuk melanjutkan.");
                   return;
                 }
                 setQuickStockProduct(p);
@@ -977,7 +979,7 @@ export default function App() {
             <KulakanWisnuView
               kulakanList={kulakanList}
               isLocked={isLocked}
-              onUnlockRequest={handleOpenKulakanInput}
+              onUnlockRequest={() => openUnlockModal(null, null, "Silakan buka mode pemilik untuk melanjutkan.")}
               onRefresh={refresh}
               setNotice={setNotice}
               setError={setError}
@@ -1289,9 +1291,7 @@ export default function App() {
                       className="btn btn-secondary"
                       onClick={() => {
                         if (isLocked) {
-                          setUnlockCode("");
-                          setUnlockError("Silakan buka mode pemilik terlebih dahulu untuk mengubah transaksi.");
-                          setShowUnlockModal(true);
+                          openUnlockModal(null, null, "Silakan buka mode pemilik untuk melanjutkan.");
                           return;
                         }
                         setConfirmDeleteSale(false);
@@ -1313,9 +1313,7 @@ export default function App() {
                       style={{ color: "#b42318" }}
                       onClick={() => {
                         if (isLocked) {
-                          setUnlockCode("");
-                          setUnlockError("Silakan buka mode pemilik terlebih dahulu untuk menghapus transaksi.");
-                          setShowUnlockModal(true);
+                          openUnlockModal(null, null, "Silakan buka mode pemilik untuk melanjutkan.");
                           return;
                         }
                         setConfirmDeleteSale(v => !v);
@@ -1558,12 +1556,12 @@ export default function App() {
         </div>
       )}
 
-      {/* MODAL: Buka Mode Pemilik (Kode: WISNU) */}
+      {/* MODAL: Buka Mode Pemilik */}
       {showUnlockModal && (
         <div
           className="modal-backdrop"
           onMouseDown={e => {
-            if (e.target === e.currentTarget) setShowUnlockModal(false);
+            if (e.target === e.currentTarget && !unlocking) closeUnlockModal();
           }}
         >
           <div className="modal" style={{ maxWidth: 420 }}>
@@ -1571,12 +1569,14 @@ export default function App() {
               <div>
                 <p className="eyebrow">AKSES PEMILIK TOKO</p>
                 <h2>Buka Mode Pemilik</h2>
-                <p>Masukkan kode akses untuk mengisi transaksi dan stok barang.</p>
+                <p>Masukkan kode akses untuk mengelola transaksi dan stok barang.</p>
               </div>
               <button
+                type="button"
                 className="icon-btn"
-                onClick={() => setShowUnlockModal(false)}
+                onClick={closeUnlockModal}
                 aria-label="Tutup"
+                disabled={unlocking}
               >
                 <X size={17} />
               </button>
@@ -1593,7 +1593,9 @@ export default function App() {
                   await authenticateOwnerApi(trimmed);
                   setIsLocked(false);
                   setShowUnlockModal(false);
-                  setNotice("Mode pemilik berhasil dibuka. Anda sekarang dapat mengisi transaksi dan stok barang.");
+                  setUnlockCode("");
+                  setShowUnlockPassword(false);
+                  setNotice("Mode pemilik berhasil dibuka.");
                   await refresh();
 
                   // Langsung masuk ke form yang dituju pengguna
@@ -1619,7 +1621,11 @@ export default function App() {
                   setPendingAction(null);
                   setPendingProduct(null);
                 } catch (err) {
-                  setUnlockError(err instanceof Error ? err.message : "Kode akses salah. Silakan coba lagi.");
+                  setUnlockError(
+                    err instanceof Error && err.message
+                      ? err.message
+                      : "Kode akses tidak valid. Silakan coba kembali."
+                  );
                 } finally {
                   setUnlocking(false);
                 }
@@ -1627,39 +1633,51 @@ export default function App() {
               style={{ padding: "16px 20px 20px" }}
             >
               <div className="field-group" style={{ marginBottom: 16 }}>
-                <label className="field-label" style={{ fontWeight: 700, marginBottom: 8, display: "block" }}>
-                  Kode Akses Pemilik
+                <label
+                  htmlFor="owner-access-code-input"
+                  className="field-label"
+                  style={{ fontWeight: 700, marginBottom: 8, display: "block" }}
+                >
+                  Kode akses pemilik
                 </label>
-                <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
                   <input
-                    type="text"
+                    id="owner-access-code-input"
+                    type={showUnlockPassword ? "text" : "password"}
                     className="field-input"
-                    placeholder="Contoh: WISNU"
+                    placeholder="Masukkan kode akses"
+                    autoComplete="off"
                     value={unlockCode}
                     onChange={e => setUnlockCode(e.target.value)}
                     autoFocus
                     style={{
-                      fontSize: 16,
-                      letterSpacing: 2,
-                      textAlign: "center",
-                      fontWeight: 700,
-                      textTransform: "uppercase",
-                      flex: 1
+                      fontSize: 15,
+                      fontWeight: 600,
+                      width: "100%",
+                      paddingRight: 42
                     }}
                   />
                   <button
                     type="button"
-                    className="btn btn-secondary"
-                    style={{ whiteSpace: "nowrap", padding: "8px 12px", height: "auto" }}
-                    onClick={() => setUnlockCode("Masukan Kode Akses")}
-                    title="Gunakan kode Akses"
+                    onClick={() => setShowUnlockPassword(v => !v)}
+                    aria-label={showUnlockPassword ? "Sembunyikan kode akses" : "Tampilkan kode akses"}
+                    title={showUnlockPassword ? "Sembunyikan kode akses" : "Tampilkan kode akses"}
+                    style={{
+                      position: "absolute",
+                      right: 8,
+                      background: "transparent",
+                      border: "none",
+                      padding: 6,
+                      cursor: "pointer",
+                      color: "#5b6d5e",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center"
+                    }}
                   >
-                    Gunakan Kode Akses
+                    {showUnlockPassword ? <EyeOff size={17} /> : <Eye size={17} />}
                   </button>
                 </div>
-                <p style={{ fontSize: "11px", color: "#7a8a7c", marginTop: 6 }}>
-                  Petunjuk: Masukkan kode akses untuk mengaktifkan mode admin.
-                </p>
               </div>
 
               {unlockError && (
@@ -1673,11 +1691,7 @@ export default function App() {
                 <button
                   type="button"
                   className="btn btn-secondary"
-                  onClick={() => {
-                    setShowUnlockModal(false);
-                    setPendingAction(null);
-                    setPendingProduct(null);
-                  }}
+                  onClick={closeUnlockModal}
                   disabled={unlocking}
                 >
                   Batal
@@ -1687,7 +1701,7 @@ export default function App() {
                   className="btn btn-primary"
                   disabled={unlocking || !unlockCode.trim()}
                 >
-                  {unlocking ? "Memverifikasi…" : "Buka Mode Pemilik & Lanjutkan"}
+                  {unlocking ? "Memverifikasi…" : "Buka Mode Pemilik"}
                 </button>
               </div>
             </form>
@@ -2991,7 +3005,7 @@ function KulakanWisnuView({
         <div className="alert alert-error" style={{ marginBottom: 0, justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <Lock size={16} />
-            <span>Mode pemilik terkunci. Masukkan kode akses pemilik (WISNU) untuk melakukan pencatatan atau pembayaran kulakan.</span>
+            <span>Mode pemilik terkunci. Silakan buka mode pemilik untuk melakukan pencatatan atau pembayaran kulakan.</span>
           </div>
           <button
             type="button"

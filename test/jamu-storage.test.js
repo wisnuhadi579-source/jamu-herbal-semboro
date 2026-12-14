@@ -210,13 +210,23 @@ test('5. Keamanan Akses & Fail-Closed: Viewer 403, Konflik 409, dan Server Tanpa
 });
 
 test('6. Otorisasi Pemilik: Login Kode, Session Cookie HttpOnly, dan Logout', () => {
-  const validCode = process.env.OWNER_ACCESS_CODE || 'WISNU';
+  const validCode = 'TEST-ISOLATED-OWNER-99';
+  const authEnv = {
+    OWNER_ACCESS_CODE: validCode,
+    OWNER_SESSION_SECRET: 'test-session-secret-key-isolated'
+  };
 
-  const badAuth = authenticateOwner('wrong-code-xyz', '127.0.0.1', true);
+  // Tanpa OWNER_ACCESS_CODE di server, autentikasi harus gagal secara aman
+  const unconfiguredAuth = authenticateOwner(validCode, '127.0.0.2', true, {});
+  assert.equal(unconfiguredAuth.success, false);
+  assert.equal(unconfiguredAuth.status, 401);
+
+  const badAuth = authenticateOwner('wrong-code-xyz', '127.0.0.3', true, authEnv);
   assert.equal(badAuth.success, false);
   assert.equal(badAuth.status, 401);
+  assert.equal(badAuth.error, 'Kode akses tidak valid. Silakan coba kembali.');
 
-  const goodAuth = authenticateOwner(validCode, '127.0.0.1', true);
+  const goodAuth = authenticateOwner(validCode, '127.0.0.4', true, authEnv);
   assert.equal(goodAuth.success, true);
   assert.ok(goodAuth.cookieHeader.includes('HttpOnly'), 'Cookie harus HttpOnly');
   assert.ok(goodAuth.cookieHeader.includes('SameSite=None'), 'Cookie HTTPS harus SameSite=None');
@@ -224,7 +234,11 @@ test('6. Otorisasi Pemilik: Login Kode, Session Cookie HttpOnly, dan Logout', ()
 
   const cookieVal = goodAuth.cookieHeader.split(';')[0].split('=')[1];
   const reqMock = { headers: { cookie: `jamu_owner_session=${cookieVal}` } };
-  assert.equal(isOwnerAuthenticated(reqMock), true, 'Request dengan session cookie sah harus terautentikasi');
+  assert.equal(isOwnerAuthenticated(reqMock, authEnv), true, 'Request dengan session cookie sah harus terautentikasi');
+
+  // Kode akses mentah TIDAK boleh dipakai sebagai pengganti session token
+  assert.equal(isOwnerAuthenticated({ headers: { authorization: `Bearer ${validCode}` } }, authEnv), false);
+  assert.equal(isOwnerAuthenticated({ headers: { 'x-owner-code': validCode } }, authEnv), false);
 
   const logout = lockOwnerSession(true);
   assert.ok(logout.cookieHeader.includes('Max-Age=0'), 'Logout harus menghapus cookie');
@@ -239,9 +253,10 @@ test('7. Kompatibilitas Cloudflare Pages Functions: handleFetchApi, Cache-Contro
   assert.equal(typeof onRequest, 'function', 'Cloudflare Pages onRequest handler harus tersedia');
 
   resetLocalMemory();
+  const isolatedTestCode = 'TEST-CF-CODE-77';
   const cfEnv = {
     USE_MEMORY_STORE: 'true',
-    OWNER_ACCESS_CODE: 'WISNU',
+    OWNER_ACCESS_CODE: isolatedTestCode,
     SUPABASE_SERVICE_ROLE_KEY: 'dummy-deterministic-seed'
   };
 
@@ -256,13 +271,14 @@ test('7. Kompatibilitas Cloudflare Pages Functions: handleFetchApi, Cache-Contro
   const storeBody = await storeRes.json();
   assert.equal(storeBody.canEdit, false);
   assert.equal(storeBody.state.products.length, 15);
+  assert.ok(!JSON.stringify(storeBody).includes(isolatedTestCode), 'API store tidak boleh membocorkan kode akses');
 
   // 2. POST /api/owner unlock mengembalikan token & cookie HttpOnly Secure SameSite=None
   const unlockRes = await handleFetchApi(
     new Request('https://jamu-herbal-semboro.pages.dev/api/owner', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'Origin': 'https://jamu-herbal-semboro.pages.dev', 'Host': 'jamu-herbal-semboro.pages.dev' },
-      body: JSON.stringify({ code: 'WISNU' })
+      body: JSON.stringify({ code: isolatedTestCode })
     }),
     cfEnv
   );
@@ -270,6 +286,7 @@ test('7. Kompatibilitas Cloudflare Pages Functions: handleFetchApi, Cache-Contro
   const unlockBody = await unlockRes.json();
   assert.equal(unlockBody.canEdit, true);
   assert.ok(unlockBody.token);
+  assert.ok(!JSON.stringify(unlockBody).includes(isolatedTestCode), 'API owner tidak boleh membocorkan kode akses');
 
   // 3. POST /api/store dengan token Bearer berhasil menyimpan mutasi
   const writeRes = await handleFetchApi(
@@ -294,4 +311,55 @@ test('7. Kompatibilitas Cloudflare Pages Functions: handleFetchApi, Cache-Contro
   assert.equal(writeBody.revision, storeBody.revision + 1);
   assert.equal(writeBody.canEdit, true);
 });
+
+test('8. Security Hardening: Rate Limiting, Fail-Closed Auth, dan Nol Kebocoran Kredensial Frontend/Backend', async () => {
+  const { handleFetchApi } = await import('../server/api.js');
+  const secEnv = {
+    USE_MEMORY_STORE: 'true',
+    OWNER_ACCESS_CODE: 'SEC-TEST-CODE-999',
+    OWNER_SESSION_SECRET: 'sec-test-session-secret-key',
+    SUPABASE_SERVICE_ROLE_KEY: 'sec-dummy-service-key'
+  };
+
+  // A. Rate limiting: 5 percobaan salah -> percobaan ke-6 dikunci (429)
+  const testIp = '10.20.30.40';
+  for (let i = 0; i < 5; i++) {
+    const fail = authenticateOwner('bad-attempt', testIp, true, secEnv);
+    assert.equal(fail.success, false);
+    assert.equal(fail.status, 401);
+    assert.ok(!fail.error.includes('SEC-TEST-CODE-999'));
+  }
+  const lockedOut = authenticateOwner('SEC-TEST-CODE-999', testIp, true, secEnv);
+  assert.equal(lockedOut.success, false);
+  assert.equal(lockedOut.status, 429);
+
+  // B. Mode terkunci tidak bisa menyimpan ke /api/store maupun /api/kulakan
+  const lockedWrite = await handleFetchApi(
+    new Request('https://jamu-herbal-semboro.pages.dev/api/store', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Origin': 'https://jamu-herbal-semboro.pages.dev',
+        'Host': 'jamu-herbal-semboro.pages.dev'
+      },
+      body: JSON.stringify({ revision: 1, action: 'income', payload: { total: 50000 } })
+    }),
+    secEnv
+  );
+  assert.equal(lockedWrite.status, 403);
+
+  // C. Pemeriksaan statis source frontend & backend agar bebas kebocoran kode akses
+  const appSrc = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
+  assert.match(appSrc, /useState\(""\)/);
+  assert.match(appSrc, /type=\{showUnlockPassword \? "text" : "password"\}/);
+  assert.doesNotMatch(appSrc, /Gunakan Kode Akses/i);
+  assert.doesNotMatch(appSrc, /Contoh:\s*WISNU/i);
+  assert.doesNotMatch(appSrc, /kode:\s*WISNU/i);
+  assert.doesNotMatch(appSrc, /\(WISNU\)/i);
+  assert.doesNotMatch(appSrc, /JAMU2026/i);
+
+  const authSrc = fs.readFileSync(path.resolve('server/owner-auth.js'), 'utf8');
+  assert.doesNotMatch(authSrc, /'WISNU'|"WISNU"|'JAMU2026'|"JAMU2026"/);
+});
+
 
